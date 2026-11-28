@@ -3,11 +3,20 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/storage.php';
+require_once __DIR__ . '/shop.php';
 
-$uri = (string)($_SERVER['REQUEST_URI'] ?? '/');
-if ($uri === '/health' || $uri === '/ping') {
+$uri  = (string)($_SERVER['REQUEST_URI'] ?? '/');
+$path = (string)(parse_url($uri, PHP_URL_PATH) ?: '/');
+
+if ($path === '/health' || $path === '/ping') {
     http_response_code(200);
     header('Content-Type: text/plain');
+    exit('ok');
+}
+
+// Маршрут для HTTP-уведомлений (вебхука) от ЮMoney
+if ($path === '/yoomoney' || $path === '/yoomoney/') {
+    handleYooMoneyWebhook();
     exit('ok');
 }
 
@@ -56,7 +65,7 @@ if (!empty($msg['action']['type'])) {
 
     if ($actType === 'chat_invite_user' && $actMemberId < 0 && $peerId > 2000000000) {
         registerChatIfNew($peerId);
-        sendMessage($peerId, "✅ Бот LUMINA подключён к беседе!\nРассылка и автоответ по триггерам активны.");
+        sendMessage($peerId, "✅ Бот LUMINA подключён к беседе!\nРассылка, триггеры и автомагазин плагинов активны.", getPromoKeyboard());
         exit('ok');
     }
     if ($actType === 'chat_kick_user' && $actMemberId < 0 && $peerId > 2000000000) {
@@ -76,10 +85,62 @@ if ($peerId > 2000000000) {
     registerChatIfNew($peerId);
 }
 
-// 3.2. Команды управления (только для владельцев бота)
-if (isOwner($fromId) && $text !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s+(.*))?$/isu', $text, $m)) {
+// 3.2. Обработка нажатий на inline-кнопки (payload)
+$isButtonCmd = false;
+if (!empty($msg['payload'])) {
+    $payload = json_decode((string)$msg['payload'], true);
+    if (!empty($payload['cmd']) && is_string($payload['cmd'])) {
+        $text = trim($payload['cmd']);
+        $isButtonCmd = true;
+    }
+}
+
+// Убираем ведущее упоминание группы (@club... / [club...|...]), если команду вызвали через @
+$cleanText = (string)preg_replace('/^(?:\[club\d+\|[^\]]+\]|@club\d+)\s*,?\s*/iu', '', $text);
+
+// 3.3. Публичные команды автомагазина (доступны всем пользователям!)
+if ($cleanText !== '' && preg_match('/^[!\/\.]?(магазин|плагины|каталог|shop|купить|buy|заказ|order)(?:\s+(.*))?$/isu', $cleanText, $sm)) {
+    $sCmd  = mb_strtolower($sm[1]);
+    $sArgs = trim((string)($sm[2] ?? ''));
+
+    // Если в беседе кто-то просто написал слово "плагины" без префикса и не кнопкой — пусть отработает триггер, а не команда
+    $hasPrefix = preg_match('/^[!\/\.]/u', $cleanText) === 1;
+    if ($isButtonCmd || $hasPrefix || $peerId < 2000000000) {
+        if (in_array($sCmd, ['магазин', 'плагины', 'каталог', 'shop'], true)) {
+            showShopCatalog($peerId);
+            exit('ok');
+        }
+        if (in_array($sCmd, ['купить', 'buy'], true)) {
+            $prodId = (int)$sArgs;
+            if ($prodId <= 0) {
+                showShopCatalog($peerId);
+            } else {
+                startProductCheckout($peerId, $fromId, $prodId);
+            }
+            exit('ok');
+        }
+        if (in_array($sCmd, ['заказ', 'order'], true) && $sArgs !== '') {
+            checkOrderStatus($peerId, $fromId, $sArgs);
+            exit('ok');
+        }
+    }
+}
+
+// Если в ЛС сообщества человек нажал «Начать» или написал «Привет» — показываем приветствие с кнопкой магазина
+if ($peerId < 2000000000 && !$isButtonCmd && preg_match('/^(начать|start|привет|меню)$/iu', $cleanText)) {
+    sendMessage($peerId, DEFAULT_PROMO_TEXT, getPromoKeyboard());
+    exit('ok');
+}
+
+// 3.4. Команды управления (только для владельцев бота)
+if (isOwner($fromId) && $cleanText !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s+(.*))?$/isu', $cleanText, $m)) {
     $cmd  = mb_strtolower($m[1]);
     $args = trim((string)($m[2] ?? ''));
+
+    // Сначала проверяем команды управления магазином
+    if (handleShopAdminCommand($cmd, $args, $peerId, $fromId, $msg)) {
+        exit('ok');
+    }
 
     switch ($cmd) {
         case 'помощь':
@@ -88,23 +149,29 @@ if (isOwner($fromId) && $text !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s
                 $peerId,
                 "⚙️ Команды управления ботом LUMINA:\n"
                 . "━━━━━━━━━━━━━━━━━━\n"
-                . "• !статус — состояние рассылки, чаты и таймер\n"
-                . "• !рассылка вкл / выкл — вкл/выкл авто-рассылку\n"
-                . "• !рассылка сейчас — отправить рассылку прямо сейчас\n"
-                . "• !интервал [минуты] — сменить интервал (сейчас 90 мин)\n"
-                . "• !чат вкл / выкл — вкл/выкл рассылку в этой беседе\n"
-                . "• !чаты — список всех бесед бота\n"
-                . "• !триггеры — список всех триггеров\n"
-                . "• !триггер +фраза — добавить триггер\n"
-                . "• !триггер -фраза — удалить триггер\n"
-                . "• !кд [секунды] — задержка ответа на триггеры в чате\n"
-                . "• !текст [новый текст] — сменить текст рассылки (!текст сброс — вернуть стандартный)"
+                . "📢 Рассылка и триггеры:\n"
+                . "• !статус — состояние рассылки, ЮMoney и чаты\n"
+                . "• !рассылка вкл / выкл / сейчас\n"
+                . "• !интервал [минуты] — интервал рассылки (сейчас 90)\n"
+                . "• !чат вкл / выкл | !чаты\n"
+                . "• !триггеры | !триггер +фраза | !триггер -фраза\n"
+                . "• !кд [секунды] | !текст [новый / сброс]\n\n"
+                . "🛒 Автомагазин (ЮMoney):\n"
+                . "• !магазин — открыть витрину (как у покупателя)\n"
+                . "• !товары — список всех товаров и их ID\n"
+                . "• !товар +Название | Цена | Описание — добавить\n"
+                . "• !товар файл [ID] (+ прикрепить .zip) — привязать файл\n"
+                . "• !товар цена [ID] [сумма] — изменить цену\n"
+                . "• !товар вкл / выкл / удалить [ID]\n"
+                . "• !заказы — последние заказы и выручка\n"
+                . "• !тестоплата [ID] — проверить автовыдачу без списания"
             );
             exit('ok');
 
         case 'статус':
         case 'status':
             $s = loadState();
+            $shop = loadShop();
             $totalChats = count($s['chats']);
             $activeChats = count(array_filter($s['chats'], fn($c) => !empty($c['enabled'])));
             $intMin = (int)round(((int)$s['broadcast_interval_sec']) / 60);
@@ -112,6 +179,7 @@ if (isOwner($fromId) && $text !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s
             $nextIn = $lastTs > 0 ? max(0, ($lastTs + (int)$s['broadcast_interval_sec']) - time()) : 0;
             $nextMin = (int)ceil($nextIn / 60);
             $onOff = !empty($s['broadcast_enabled']) ? '🟢 ВКЛЮЧЕНА' : '🔴 ВЫКЛЮЧЕНА';
+            $ymStatus = (YOOMONEY_WALLET !== '' && YOOMONEY_SECRET !== '') ? '🟢 Подключён' : '🔴 Не настроен';
 
             sendMessage(
                 $peerId,
@@ -121,8 +189,9 @@ if (isOwner($fromId) && $text !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s
                 . "⏱ Интервал: {$intMin} мин. (следующая через ~{$nextMin} мин.)\n"
                 . "💬 Активных бесед: {$activeChats} из {$totalChats}\n"
                 . "⚡ Триггеров: " . count($s['triggers']) . " (КД: {$s['trigger_cooldown_sec']} сек.)\n"
-                . "📈 Отправлено рассылок: " . (int)($s['stats']['broadcasts_sent'] ?? 0) . "\n"
-                . "🎯 Сработало триггеров: " . (int)($s['stats']['triggers_fired'] ?? 0)
+                . "💳 ЮMoney: {$ymStatus}\n"
+                . "🛒 Товаров: " . count($shop['products'] ?? []) . " | Продаж: " . (int)($shop['sales_total_count'] ?? 0) . " (" . formatPriceRub((float)($shop['sales_total_rub'] ?? 0)) . ")\n"
+                . "📈 Рассылок: " . (int)($s['stats']['broadcasts_sent'] ?? 0) . " | Триггеров: " . (int)($s['stats']['triggers_fired'] ?? 0)
             );
             exit('ok');
 
@@ -260,8 +329,8 @@ if (isOwner($fromId) && $text !== '' && preg_match('/^[!\/\.]([\wа-яё]+)(?:\s
     }
 }
 
-// 3.3. Проверка триггеров в обычных сообщениях (отвечаем reply на сообщение с триггером)
-if ($text !== '') {
+// 3.5. Проверка триггеров в обычных сообщениях (отвечаем reply на сообщение с триггером)
+if ($text !== '' && !$isButtonCmd) {
     $state = loadState();
     $matched = matchTriggerPhrase($text, (array)($state['triggers'] ?? DEFAULT_TRIGGERS));
     if ($matched !== null) {
