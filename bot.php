@@ -25,18 +25,15 @@ if (!is_array($data) || empty($data['type'])) {
     exit('ok');
 }
 
-// 1. Подтверждение сервера Callback API
 if ($data['type'] === 'confirmation') {
     exit(VK_CONFIRMATION_TOKEN);
 }
 
-// 2. Проверка секретного ключа
 if (VK_SECRET_KEY !== '' && (($data['secret'] ?? '') !== VK_SECRET_KEY)) {
     http_response_code(403);
     exit('invalid secret');
 }
 
-// 3. Обработка входящих сообщений
 if ($data['type'] !== 'message_new') {
     exit('ok');
 }
@@ -46,12 +43,11 @@ $peerId = (int)($msg['peer_id'] ?? 0);
 $fromId = (int)($msg['from_id'] ?? 0);
 $text   = trim((string)($msg['text'] ?? ''));
 
-// ЖЁСТКАЯ БЛОКИРОВКА: бот отвечает ТОЛЬКО владельцу (для тестов, больше никому)
+// Доступ строго только для владельца
 if ($peerId <= 0 || $fromId <= 0 || !isOwner($fromId)) {
     exit('ok');
 }
 
-// Обработка payload кнопок
 $isButtonCmd = false;
 if (!empty($msg['payload'])) {
     $payload = json_decode((string)$msg['payload'], true);
@@ -63,17 +59,15 @@ if (!empty($msg['payload'])) {
 
 $cleanText = (string)preg_replace('/^(?:\[club\d+\|[^\]]+\]|@club\d+)\s*,?\s*/iu', '', $text);
 
-// Если владелец сейчас проходит мастер автозаливки в ЛС — перехватываем ввод
 if ($peerId < 2000000000 && $cleanText !== '' && hasActiveDeploySession($fromId)) {
-    $isDeployCtrl = in_array(mb_strtolower($cleanText), ['!заливка_отмена', '!заливка_без_бд'], true);
-    $isEscapeCmd  = !$isButtonCmd && !$isDeployCtrl && preg_match('/^[!\/\.](статус|помощь|меню|заливка)/iu', $cleanText);
+    $isDeployCtrl = in_array(mb_strtolower($cleanText), ['!заливка_отмена', '!заливка_без_бд', '!пропустить_админку'], true);
+    $isEscapeCmd  = !$isButtonCmd && !$isDeployCtrl && preg_match('/^[!\/\.](статус|помощь|меню|заливка|админка)/iu', $cleanText);
     if (!$isEscapeCmd && handleDeploySessionInput($fromId, $cleanText)) {
         exit('ok');
     }
 }
 
-// Команды владельца
-if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|статус|status|помощь|help|меню|начать|start|привет|заливка|deploy)(?:\s+(.*))?$/isu', $cleanText, $m)) {
+if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админка|admin|статус|status|помощь|help|меню|начать|start|привет|заливка|deploy)(?:\s+(.*))?$/isu', $cleanText, $m)) {
     $cmd  = mb_strtolower($m[1]);
     $args = trim((string)($m[2] ?? ''));
 
@@ -82,7 +76,15 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|стату
         case 'тест':
             startDeploySession($fromId);
             if ($peerId > 2000000000) {
-                sendMessage($peerId, "📩 Мастер заливки XenForo 2.2.0 открыт у вас в ЛС (чтобы не светить FTP-пароли в беседе).");
+                sendMessage($peerId, "📩 Мастер заливки открыт у вас в ЛС.");
+            }
+            exit('ok');
+
+        case 'админка':
+        case 'admin':
+            startAdminGrantSession($fromId, cleanDomainInput($args));
+            if ($peerId > 2000000000) {
+                sendMessage($peerId, "📩 Мастер выдачи полного доступа в админку открыт у вас в ЛС.");
             }
             exit('ok');
 
@@ -110,14 +112,13 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|стату
         case 'help':
             sendMessage(
                 $peerId,
-                "⚙️ Тестовый бот автозаливки LUMINA (доступ только у вас)\n"
+                "⚙️ Тестовый бот LUMINA Auto-Deploy (только владелец)\n"
                 . "━━━━━━━━━━━━━━━━━━\n"
-                . "• !залить (или кнопка ниже) — запустить заливку XenForo 2.2.0 на хостинг\n"
-                . "• !статус — проверить архив, очередь и последние заливки\n"
-                . "• !заливка архив [URL или .zip] — заменить архив форума\n"
-                . "• !заливка архив сброс — вернуть встроенный XenForo 2.2.0\n"
-                . "• !заливка дамп [URL или .sql] — добавить SQL-дамп (или сброс)\n"
-                . "• !заливка_отмена — отменить текущий шаг мастера",
+                . "• !залить — залить XenForo 2.2.0 (в www/домен, без public) + БД + суперадмин\n"
+                . "• !админка [домен] — выдать аккаунт с полным доступом в АЦ при подключении к БД\n"
+                . "• !статус — состояние архива, очереди и история\n"
+                . "• !заливка архив [URL / .zip / сброс]\n"
+                . "• !заливка дамп [URL / .sql / сброс]",
                 getMainMenuKeyboard()
             );
             exit('ok');
@@ -125,18 +126,17 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|стату
         default:
             sendMessage(
                 $peerId,
-                "👋 Привет! Тестовый бот автозаливки **XenForo 2.2.0** готов к работе.\n"
-                . "🔒 Доступ открыт только для вашего VK ID (`{$fromId}`), оплата отключена.\n\n"
-                . "Нажмите кнопку ниже, чтобы залить форум на хостинг:",
+                "👋 Тестовый бот **XenForo 2.2.0 Auto-Deploy** готов.\n"
+                . "🔒 Доступ только у вас (`{$fromId}`).\n\n"
+                . "Выберите действие кнопкой ниже:",
                 getMainMenuKeyboard()
             );
             exit('ok');
     }
 }
 
-// Если владелец написал что-то произвольное в ЛС — подсказываем меню
 if ($peerId < 2000000000) {
-    sendMessage($peerId, "Нажмите **«🚀 Залить XenForo 2.2.0»** или напишите `!помощь`.", getMainMenuKeyboard());
+    sendMessage($peerId, "Нажмите **«🚀 Залить XenForo 2.2.0»** или **«👑 Выдать админку (БД)»**.", getMainMenuKeyboard());
 }
 
 exit('ok');

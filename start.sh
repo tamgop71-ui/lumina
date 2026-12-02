@@ -1,7 +1,6 @@
 #!/bin/sh
 mkdir -p /app/data/deploy
 
-# 1. Самовосстанавливающийся фоновый воркер автозаливки
 (
   while true; do
     php /app/worker.php &
@@ -13,7 +12,6 @@ mkdir -p /app/data/deploy
   done
 ) &
 
-# 2. Healthcheck-сторож
 (
   sleep 10
   HTTP_FAILS=0
@@ -33,7 +31,6 @@ mkdir -p /app/data/deploy
   done
 ) &
 
-# 3. Веб-сервер Callback API
 while true; do
   php -S 0.0.0.0:8080 /app/bot.php &
   HPID=$!
