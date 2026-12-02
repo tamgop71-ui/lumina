@@ -8,109 +8,83 @@ define('VK_GROUP_TOKEN', trim((string)(getenv('VK_GROUP_TOKEN') ?: '')));
 define('VK_CONFIRMATION_TOKEN', trim((string)(getenv('VK_CONFIRMATION_TOKEN') ?: '')));
 define('VK_SECRET_KEY', trim((string)(getenv('VK_SECRET_KEY') ?: '')));
 
-// Владельцы бота (могут управлять рассылкой и триггерами)
-$envOwners = trim((string)(getenv('OWNER_VK_ID') ?: '831772755,749573883'));
+// Доступ строго только для владельца (по умолчанию только 831772755)
+$envOwners = trim((string)(getenv('OWNER_VK_ID') ?: '831772755'));
 $ownerIds = array_values(array_unique(array_filter(
     array_map('intval', preg_split('/[\s,;]+/', $envOwners)),
     fn($id) => $id > 0
 )));
 if (empty($ownerIds)) {
-    $ownerIds = [831772755, 749573883];
+    $ownerIds = [831772755];
 }
 define('BOT_OWNER_IDS', $ownerIds);
 
-// Интервал рассылки по умолчанию: 1.5 часа = 90 минут = 5400 секунд
-define('DEFAULT_BROADCAST_INTERVAL_SEC', max(60, (int)(getenv('BROADCAST_INTERVAL_SEC') ?: 5400)));
-// Анти-спам задержка на срабатывание триггера в одном чате (секунд)
-define('DEFAULT_TRIGGER_COOLDOWN_SEC', max(5, (int)(getenv('TRIGGER_COOLDOWN_SEC') ?: 120)));
-
-// Каталог хранения состояния (чаты, триггеры, время последней рассылки)
+// Каталоги хранения состояния и встроенного архива XenForo 2.2.0
 define('DATA_DIR', '/app/data');
+define('DEPLOY_DIR', DATA_DIR . '/deploy');
+define('BUNDLED_FORUM_ZIP', __DIR__ . '/assets/forum.zip');
+define('BUNDLED_FORUM_LABEL', 'xenforo 2.2.0.zip');
+
+define('FORUM_ZIP_URL', trim((string)(getenv('FORUM_ZIP_URL') ?: '')));
+define('FORUM_SQL_URL', trim((string)(getenv('FORUM_SQL_URL') ?: '')));
+
 if (!is_dir(DATA_DIR)) {
     @mkdir(DATA_DIR, 0777, true);
 }
-
-define('DEFAULT_PROMO_TEXT', <<<'TXT'
-Запусти современный форум уже сегодня вместе с LUMINA 🚀
-Качественный внешний вид и удобный функционал — лицо любого проекта. Мы берем на себя всю техническую рутину и дизайн по максимально доступным ценам.
-Что мы предлагаем:
-💎 Создание форума под ключ — 100 руб. (установка, базовая настройка, готовность к работе)
-🎨 Стиль на заказ — 150 руб. (современный дизайн под тематику твоего проекта)
-⚙️ Плагин на заказ — 200 руб. (нужный функционал, которого нет в паблике)
-Дополнительная помощь — 50 руб.:
-— Настройка прав, разделов и категорий с нуля;
-— Создание стильных красок (ролей) для администрации и игроков/пользователей;
-— Помощь в доработке и настройке уже существующего форума.
-Не трать время на сложные мануалы — доверь работу нам.
-👉 Ждем тебя в ЛС сообщества для обсуждения заказа!
-
-Сообщество: https://m.vk.ru/club243796188
-ТГК: https://t.me/luminaforum
-TXT
-);
-
-define('DEFAULT_TRIGGERS', [
-    'сделать форум',
-    'куплю форум',
-    'купить форум',
-    'разработать форум',
-    'ищу форум',
-    'нужен форум',
-    'создать форум',
-    'заказать форум',
-    'сделает форум',
-    'сделайте форум',
-    'форум под ключ',
-    'форум сделать',
-    'настроить форум',
-    'настройка форума',
-    'помощь с форумом',
-    'стиль форума',
-    'стиль для форума',
-    'стиль на форум',
-    'дизайн форума',
-    'краски для форума',
-    'краски на форум',
-    'разработчик форума',
-    'плагин',
-    'нужен плагин',
-    'сделать плагин',
-    'написать плагин',
-    'куплю плагин',
-    'ищу плагин',
-    'xenforo',
-    'ксенфоро',
-]);
+if (!is_dir(DEPLOY_DIR)) {
+    @mkdir(DEPLOY_DIR, 0777, true);
+}
 
 function isOwner(int $vkId): bool {
     return in_array($vkId, BOT_OWNER_IDS, true);
 }
 
-function getPromoKeyboard(): string {
-    return json_encode([
-        'inline' => true,
-        'buttons' => [[
-            [
-                'action' => [
-                    'type'  => 'open_link',
-                    'link'  => 'https://m.vk.ru/club243796188',
-                    'label' => '💬 Заказать в ВК',
-                ],
-            ],
-            [
-                'action' => [
-                    'type'  => 'open_link',
-                    'link'  => 'https://t.me/luminaforum',
-                    'label' => '📢 Наш ТГК',
-                ],
-            ],
-        ]],
-    ], JSON_UNESCAPED_UNICODE);
+function makeInlineKeyboard(array $rows): string {
+    $vkRows = [];
+    foreach ($rows as $row) {
+        $vkRow = [];
+        foreach ($row as $btn) {
+            if (($btn['type'] ?? 'text') === 'open_link') {
+                $vkRow[] = [
+                    'action' => [
+                        'type'  => 'open_link',
+                        'link'  => (string)$btn['link'],
+                        'label' => mb_substr((string)$btn['label'], 0, 40),
+                    ],
+                ];
+            } else {
+                $item = [
+                    'action' => [
+                        'type'    => 'text',
+                        'label'   => mb_substr((string)$btn['label'], 0, 40),
+                        'payload' => json_encode($btn['payload'] ?? [], JSON_UNESCAPED_UNICODE),
+                    ],
+                ];
+                if (!empty($btn['color'])) {
+                    $item['color'] = (string)$btn['color'];
+                }
+                $vkRow[] = $item;
+            }
+        }
+        if (!empty($vkRow)) {
+            $vkRows[] = $vkRow;
+        }
+    }
+    return json_encode(['inline' => true, 'buttons' => $vkRows], JSON_UNESCAPED_UNICODE);
 }
 
-/**
- * Быстрый вызов VK API (HTTP/2 + IPv4 + TCP_NODELAY + авто-повтор)
- */
+function getMainMenuKeyboard(): string {
+    return makeInlineKeyboard([
+        [
+            ['label' => '🚀 Залить XenForo 2.2.0', 'payload' => ['cmd' => '!залить'], 'color' => 'positive'],
+        ],
+        [
+            ['label' => '📊 Статус и история', 'payload' => ['cmd' => '!статус'], 'color' => 'primary'],
+            ['label' => '❓ Помощь', 'payload' => ['cmd' => '!помощь'], 'color' => 'secondary'],
+        ],
+    ]);
+}
+
 function vkApi(string $method, array $params = []): array {
     static $ch = null;
     static $lastUsed = 0;
@@ -132,7 +106,7 @@ function vkApi(string $method, array $params = []): array {
         CURLOPT_POSTFIELDS        => http_build_query($params),
         CURLOPT_RETURNTRANSFER    => true,
         CURLOPT_CONNECTTIMEOUT    => 2,
-        CURLOPT_TIMEOUT           => 5,
+        CURLOPT_TIMEOUT           => 6,
         CURLOPT_NOSIGNAL          => 1,
         CURLOPT_TCP_NODELAY       => 1,
         CURLOPT_DNS_CACHE_TIMEOUT => 3600,
@@ -164,9 +138,6 @@ function vkApi(string $method, array $params = []): array {
     return json_decode((string)$res, true) ?? [];
 }
 
-/**
- * Отправка сообщения в ВК (с поддержкой нативного ответа на сообщение через forward)
- */
 function sendMessage(int $peerId, string $text, ?string $keyboard = null, array $extra = []): array {
     $params = [
         'peer_id'          => $peerId,
@@ -183,17 +154,28 @@ function sendMessage(int $peerId, string $text, ?string $keyboard = null, array 
     return vkApi('messages.send', $params);
 }
 
-/**
- * Нативный ответ (reply) на конкретное сообщение в беседе или ЛС
- */
-function replyToMessage(int $peerId, int $cmid, string $text, ?string $keyboard = null): array {
-    $extra = [];
-    if ($cmid > 0) {
-        $extra['forward'] = json_encode([
-            'peer_id'                  => $peerId,
-            'conversation_message_ids' => [$cmid],
-            'is_reply'                 => true,
-        ], JSON_UNESCAPED_UNICODE);
+function downloadFileBinary(string $url, string $destPath): bool {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 5,
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_TIMEOUT        => 60,
+        CURLOPT_NOSIGNAL       => 1,
+        CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYHOST => 0,
+    ]);
+    $data = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($data === false || $code < 200 || $code >= 300 || strlen((string)$data) === 0) {
+        return false;
     }
-    return sendMessage($peerId, $text, $keyboard, $extra);
+    $tmp = $destPath . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $data) !== false) {
+        return @rename($tmp, $destPath);
+    }
+    return false;
 }

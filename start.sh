@@ -1,7 +1,7 @@
 #!/bin/sh
-mkdir -p /app/data
+mkdir -p /app/data/deploy
 
-# 1. Самовосстанавливающийся фоновый планировщик рассылки (worker.php)
+# 1. Самовосстанавливающийся фоновый воркер автозаливки
 (
   while true; do
     php /app/worker.php &

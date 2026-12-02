@@ -7,16 +7,16 @@ RUN { \
     echo 'opcache.enable_cli=1'; \
     echo 'opcache.memory_consumption=32'; \
     echo 'opcache.validate_timestamps=0'; \
-    echo 'max_execution_time=15'; \
-    echo 'default_socket_timeout=5'; \
-    echo 'memory_limit=64M'; \
+    echo 'max_execution_time=30'; \
+    echo 'default_socket_timeout=8'; \
+    echo 'memory_limit=192M'; \
 } > /usr/local/etc/php/conf.d/bot-stable.ini
 
 ENV PHP_CLI_SERVER_WORKERS=2
 
 WORKDIR /app
 COPY . /app
-RUN chmod +x /app/start.sh && mkdir -p /app/data
+RUN chmod +x /app/start.sh && mkdir -p /app/data/deploy
 
 EXPOSE 8080
 
