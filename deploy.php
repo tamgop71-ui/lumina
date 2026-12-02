@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/ai.php';
 
 function deployFilePath(): string {
     return DATA_DIR . '/deploy.json';
@@ -83,12 +84,16 @@ function getMainMenuKeyboard(int $vkId = 0): string {
         }
     }
     $rows[] = [
-        ['label' => '👑 Выдать админку', 'payload' => ['cmd' => '!админка'], 'color' => 'primary'],
+        ['label' => '👑 Админка (БД)', 'payload' => ['cmd' => '!админка'], 'color' => 'primary'],
         ['label' => '🗄 Тест БД', 'payload' => ['cmd' => '!бд'], 'color' => 'secondary'],
     ];
     $rows[] = [
+        ['label' => '📚 Гайды хостингов', 'payload' => ['cmd' => '!гайды'], 'color' => 'primary'],
+        ['label' => '🤖 ИИ-Помощник', 'payload' => ['cmd' => '!ии'], 'color' => 'positive'],
+    ];
+    $rows[] = [
+        ['label' => '🎨 ИИ Баннер + Ник', 'payload' => ['cmd' => '!дизайн'], 'color' => 'positive'],
         ['label' => '📊 Статус', 'payload' => ['cmd' => '!статус'], 'color' => 'secondary'],
-        ['label' => '📖 Помощь', 'payload' => ['cmd' => '!помощь'], 'color' => 'secondary'],
     ];
     return makeInlineKeyboard($rows);
 }
@@ -626,6 +631,43 @@ function startAdminGrantSession(int $vkId, string $prefillDomain = ''): void {
     sendMessage($vkId, $msg, cancelButtonKb());
 }
 
+
+function startAiChatSession(int $vkId): void {
+    updateDeploy(function (array &$st) use ($vkId): void {
+        $st['sessions'][(string)$vkId] = [
+            'mode'       => 'ai_chat',
+            'step'       => 'ask',
+            'updated_at' => time(),
+        ];
+    });
+    $ep = resolveAiEndpoint();
+    $msg = "✦ ── ИИ-ПОМОЩНИК LUMINA ── ✦\n\n"
+         . "🤖 Движок: {$ep['name']}\n"
+         . "Помогу с настройкой любого хостинга (BeenHost, Beget, Timeweb, REG.RU, ISPmanager), ошибками XenForo 2.2, PHP, MySQL и .htaccess.\n\n"
+         . "━━━━━━━━━━━━━━━━━━━━━━\n"
+         . "💬 Напишите ваш вопрос прямо в этот чат:";
+    uiRender($vkId, $msg, getAiAssistantKeyboard());
+}
+
+function startAiDesignSession(int $vkId): void {
+    updateDeploy(function (array &$st) use ($vkId): void {
+        $st['sessions'][(string)$vkId] = [
+            'mode'       => 'ai_design',
+            'step'       => 'prompt',
+            'updated_at' => time(),
+        ];
+    });
+    $msg = "✦ ── ИИ-ГЕНЕРАТОР: БАННЕР + НИК ── ✦\n\n"
+         . "В одном ответе вы получите:\n"
+         . "  • Готовый баннер роли (CSS/LESS для extra.less)\n"
+         . "  • Готовый CSS цвета и градиента ника для группы\n"
+         . "  • Точное имя класса для вставки в АЦ XenForo\n\n"
+         . "━━━━━━━━━━━━━━━━━━━━━━\n"
+         . "Выберите готовый стиль кнопкой ниже или напишите своё описание:\n"
+         . "Пример: Основатель, неоново-фиолетовый, космос, анимация";
+    uiRender($vkId, $msg, getDesignMenuKeyboard());
+}
+
 function startDbTestSession(int $vkId): void {
     updateDeploy(function (array &$st) use ($vkId): void {
         $st['sessions'][(string)$vkId] = [
@@ -667,6 +709,27 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
     $s = $d['sessions'][(string)$vkId];
     $mode = (string)($s['mode'] ?? 'deploy');
     $step = (string)($s['step'] ?? 'domain');
+
+    // --- Режим 0: ИИ-Помощник и ИИ-Генератор баннеров/ников ---
+    if ($mode === 'ai_chat') {
+        updateDeploy(function (array &$st) use ($vkId): void {
+            if (isset($st['sessions'][(string)$vkId])) {
+                $st['sessions'][(string)$vkId]['updated_at'] = time();
+            }
+        });
+        handleAiAssistantQuestion($vkId, $vkId, $trimText);
+        return true;
+    }
+
+    if ($mode === 'ai_design') {
+        updateDeploy(function (array &$st) use ($vkId): void {
+            if (isset($st['sessions'][(string)$vkId])) {
+                $st['sessions'][(string)$vkId]['updated_at'] = time();
+            }
+        });
+        handleAiDesignGenerate($vkId, $trimText);
+        return true;
+    }
 
     // --- Режим 1: Тест БД ---
     if ($mode === 'test_db') {
