@@ -8,7 +8,6 @@ define('VK_GROUP_TOKEN', trim((string)(getenv('VK_GROUP_TOKEN') ?: '')));
 define('VK_CONFIRMATION_TOKEN', trim((string)(getenv('VK_CONFIRMATION_TOKEN') ?: '')));
 define('VK_SECRET_KEY', trim((string)(getenv('VK_SECRET_KEY') ?: '')));
 
-// Доступ строго только для владельца (по умолчанию 831772755)
 $envOwners = trim((string)(getenv('OWNER_VK_ID') ?: '831772755'));
 $ownerIds = array_values(array_unique(array_filter(
     array_map('intval', preg_split('/[\s,;]+/', $envOwners)),
@@ -19,7 +18,6 @@ if (empty($ownerIds)) {
 }
 define('BOT_OWNER_IDS', $ownerIds);
 
-// Каталоги хранения состояния и встроенного архива XenForo 2.2.0
 define('DATA_DIR', '/app/data');
 define('DEPLOY_DIR', DATA_DIR . '/deploy');
 define('BUNDLED_FORUM_ZIP', __DIR__ . '/assets/forum.zip');
@@ -45,10 +43,14 @@ function makeInlineKeyboard(array $rows): string {
         $vkRow = [];
         foreach ($row as $btn) {
             if (($btn['type'] ?? 'text') === 'open_link') {
+                $link = trim((string)$btn['link']);
+                if (!preg_match('#^https?://#i', $link)) {
+                    $link = 'https://' . ltrim($link, '/');
+                }
                 $vkRow[] = [
                     'action' => [
                         'type'  => 'open_link',
-                        'link'  => (string)$btn['link'],
+                        'link'  => $link,
                         'label' => mb_substr((string)$btn['label'], 0, 40),
                     ],
                 ];

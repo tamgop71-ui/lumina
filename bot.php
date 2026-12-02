@@ -16,7 +16,7 @@ if ($path === '/health' || $path === '/ping') {
 $rawInput = (string)file_get_contents('php://input');
 if ($rawInput === '') {
     http_response_code(200);
-    exit('LUMINA Auto-Deploy Test Bot is running.');
+    exit('LUMINA Auto-Deploy Bot is running.');
 }
 
 $data = json_decode($rawInput, true);
@@ -43,7 +43,6 @@ $peerId = (int)($msg['peer_id'] ?? 0);
 $fromId = (int)($msg['from_id'] ?? 0);
 $text   = trim((string)($msg['text'] ?? ''));
 
-// Доступ строго только для владельца
 if ($peerId <= 0 || $fromId <= 0 || !isOwner($fromId)) {
     exit('ok');
 }
@@ -112,13 +111,13 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
         case 'help':
             sendMessage(
                 $peerId,
-                "⚙️ Тестовый бот LUMINA Auto-Deploy (только владелец)\n"
-                . "━━━━━━━━━━━━━━━━━━\n"
-                . "• !залить — залить XenForo 2.2.0 (в www/домен, без public) + БД + суперадмин\n"
-                . "• !админка [домен] — выдать аккаунт с полным доступом в АЦ при подключении к БД\n"
-                . "• !статус — состояние архива, очереди и история\n"
-                . "• !заливка архив [URL / .zip / сброс]\n"
-                . "• !заливка дамп [URL / .sql / сброс]",
+                "✦ ── LUMINA • КОМАНДЫ БОТА ── ✦\n\n"
+                . "🚀 !залить — залить XenForo 2.2.0 (в www/домен, без public)\n"
+                . "👑 !админка [домен] — выдать полный доступ в АЦ через БД\n"
+                . "📊 !статус — состояние архива, очереди и история\n"
+                . "📦 !заливка архив [URL / .zip / сброс]\n"
+                . "🗄 !заливка дамп [URL / .sql / сброс]\n"
+                . "❌ !заливка_отмена — отменить текущий шаг",
                 getMainMenuKeyboard()
             );
             exit('ok');
@@ -126,8 +125,10 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
         default:
             sendMessage(
                 $peerId,
-                "👋 Тестовый бот **XenForo 2.2.0 Auto-Deploy** готов.\n"
-                . "🔒 Доступ только у вас (`{$fromId}`).\n\n"
+                "✦ ── LUMINA • АВТОУСТАНОВКА XF 2.2.0 ── ✦\n\n"
+                . "🔒 Режим теста: доступ только у вас (ID {$fromId})\n"
+                . "📂 Заливка в www/домен (без public) + настройка БД и суперадмина\n\n"
+                . "━━━━━━━━━━━━━━━━━━━━━━\n"
                 . "Выберите действие кнопкой ниже:",
                 getMainMenuKeyboard()
             );
@@ -136,7 +137,11 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
 }
 
 if ($peerId < 2000000000) {
-    sendMessage($peerId, "Нажмите **«🚀 Залить XenForo 2.2.0»** или **«👑 Выдать админку (БД)»**.", getMainMenuKeyboard());
+    sendMessage(
+        $peerId,
+        "Нажмите «🚀 Залить XenForo 2.2.0» или «👑 Выдать админку (БД)».",
+        getMainMenuKeyboard()
+    );
 }
 
 exit('ok');

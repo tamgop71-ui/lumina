@@ -127,9 +127,6 @@ function cancelButtonKb(): string {
     ]]);
 }
 
-/**
- * Запуск мастера заливки форума с опциональным созданием суперадмина XF 2.2
- */
 function startDeploySession(int $vkId): void {
     $src = getDeploySources();
     $archiveName = ($src['zip_source'] === 'bundled') ? BUNDLED_FORUM_LABEL : basename($src['zip_value'] ?: 'forum.zip');
@@ -156,17 +153,17 @@ function startDeploySession(int $vkId): void {
         ];
     });
 
-    $msg = "🚀 Автозаливка форума ({$archiveName})\n"
-         . "━━━━━━━━━━━━━━━━━━\n"
-         . "Файлы заливаются напрямую в www/домен (без public), с авто-распаковкой и настройкой БД/админки.\n\n"
-         . "Шаг 1 из 6 — Введите **домен** (например: `whg129899.samp.date` или `myforum.ru`):";
+    $msg = "✦ ── LUMINA • АВТОЗАЛИВКА ФОРУМА ── ✦\n\n"
+         . "📦 Архив: {$archiveName}\n"
+         . "📂 Путь: напрямую в www/домен (без public)\n"
+         . "👑 Админка: создание суперадмина с полным доступом\n\n"
+         . "━━━━━━━━━━━━━━━━━━━━━━\n"
+         . "Шаг 1 из 6 — Введите ваш домен\n"
+         . "Пример: whg129899.samp.date или myforum.ru";
 
     sendMessage($vkId, $msg, cancelButtonKb());
 }
 
-/**
- * Отдельный запуск мастера выдачи полного доступа в админ-панель XF через БД (после заливки / при подключении к БД)
- */
 function startAdminGrantSession(int $vkId, string $prefillDomain = ''): void {
     updateDeploy(function (array &$st) use ($vkId, $prefillDomain): void {
         $st['sessions'][(string)$vkId] = [
@@ -191,24 +188,21 @@ function startAdminGrantSession(int $vkId, string $prefillDomain = ''): void {
     });
 
     if ($prefillDomain !== '') {
-        sendMessage(
-            $vkId,
-            "👑 Выдача полного доступа в админ-панель XenForo для `{$prefillDomain}`\n"
-            . "━━━━━━━━━━━━━━━━━━\n"
-            . "Введите данные БД одной строкой через `|`:\n"
-            . "`хост | имя_бд | пользователь | пароль`\n"
-            . "(пример: `localhost | xf_db | xf_user | Pass123`)",
-            cancelButtonKb()
-        );
+        $msg = "✦ ── ВЫДАЧА АДМИН-ПАНЕЛИ (XF 2.2) ── ✦\n\n"
+             . "🌐 Домен: {$prefillDomain}\n"
+             . "━━━━━━━━━━━━━━━━━━━━━━\n"
+             . "Введите данные базы MySQL одной строкой через | :\n"
+             . "хост | имя_бд | логин | пароль\n\n"
+             . "Пример: localhost | xf_db | xf_user | Pass123";
     } else {
-        sendMessage(
-            $vkId,
-            "👑 Выдача полного доступа в админ-панель XenForo\n"
-            . "━━━━━━━━━━━━━━━━━━\n"
-            . "Шаг 1 из 3 — Введите **домен** форума (например: `myforum.ru`):",
-            cancelButtonKb()
-        );
+        $msg = "✦ ── ВЫДАЧА АДМИН-ПАНЕЛИ (XF 2.2) ── ✦\n\n"
+             . "Выдаёт аккаунт с полным доступом в АЦ (все 30 прав администратора + супермодератор).\n"
+             . "━━━━━━━━━━━━━━━━━━━━━━\n"
+             . "Шаг 1 из 3 — Введите домен форума\n"
+             . "Пример: whg129899.samp.date";
     }
+
+    sendMessage($vkId, $msg, cancelButtonKb());
 }
 
 function cleanDomainInput(string $raw): string {
@@ -311,9 +305,6 @@ function ftpUploadFile(string $host, int $port, string $user, string $pass, stri
     return ['ok' => false, 'error' => $lastErr];
 }
 
-/**
- * Подбор путей вида www/домен (без public/public_html) с учётом структуры хостинга
- */
 function detectLikelyWebRoots(string $host, int $port, string $user, string $pass, string $domain, array $rootItems): array {
     $candidates = [];
     $lowerMap = [];
@@ -346,6 +337,141 @@ function detectLikelyWebRoots(string $host, int $port, string $user, string $pas
     return array_values(array_unique(array_slice($candidates, 0, 4)));
 }
 
+/**
+ * Формирует корректный URL распаковщика на домене клиента с учётом возможной подпапки внутри /www/
+ */
+function buildUnpackerUrls(string $domain, string $ftpPath, string $unpackFile, string $token): array {
+    $cleanDom = trim(preg_replace('#^https?://#i', '', $domain), '/');
+    $normPath = '/' . trim($ftpPath, '/');
+    $subPrefix = '';
+
+    if (preg_match('#^/www/[^/]+/(.+)$#i', $normPath, $m)) {
+        $subPrefix = '/' . trim($m[1], '/');
+    } elseif (preg_match('#^/[^/]+/(.+)$#i', $normPath, $m) && !str_starts_with(mb_strtolower($normPath), '/www/')) {
+        $subPrefix = '/' . trim($m[1], '/');
+    }
+
+    $query = '?token=' . urlencode($token);
+    $paths = [$subPrefix . '/' . $unpackFile . $query];
+    if ($subPrefix !== '') {
+        $paths[] = '/' . $unpackFile . $query;
+    }
+
+    $urls = [];
+    foreach ($paths as $p) {
+        $urls[] = "https://{$cleanDom}{$p}";
+        $urls[] = "http://{$cleanDom}{$p}";
+    }
+    return array_values(array_unique($urls));
+}
+
+function parseDbInputLine(string $raw): ?array {
+    $parts = array_map('trim', explode('|', $raw, 4));
+    if (count($parts) < 4 || $parts[0] === '' || $parts[1] === '' || $parts[2] === '') {
+        return null;
+    }
+    $dbHostRaw = $parts[0];
+    $dbPort = 3306;
+    if (preg_match('/^(.+):(\d{1,5})$/', $dbHostRaw, $hm)) {
+        $dbHostRaw = trim($hm[1]);
+        $pVal = (int)$hm[2];
+        if ($pVal > 0 && $pVal <= 65535) $dbPort = $pVal;
+    }
+    return [
+        'host' => $dbHostRaw,
+        'port' => $dbPort,
+        'name' => $parts[1],
+        'user' => $parts[2],
+        'pass' => $parts[3],
+    ];
+}
+
+function openForumPdo(string $host, int $port, string $name, string $user, string $pass): PDO {
+    $dsn = "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4";
+    return new PDO($dsn, $user, $pass, [
+        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT            => 10,
+    ]);
+}
+
+function grantXenForoSuperAdminOnPdo(PDO $pdo, string $admUser, string $admPass, string $admMail): array {
+    $hasUsersTable = (bool)$pdo->query("SHOW TABLES LIKE 'xf_user'")->fetchColumn();
+    if (!$hasUsersTable) {
+        throw new RuntimeException("Таблица xf_user ещё не создана в базе данных. Сначала завершите установку или импортируйте дамп БД форума.");
+    }
+
+    $nowTs = time();
+    $salt = hash('sha256', random_bytes(24));
+    $passHash = hash('sha256', hash('sha256', $admPass) . $salt);
+    $authBlob = serialize([
+        'hashFunc' => 'sha256',
+        'hash'     => $passHash,
+        'salt'     => $salt,
+    ]);
+
+    $permCombId = 0;
+    try {
+        $stPerm = $pdo->prepare("SELECT permission_combination_id FROM xf_permission_combination WHERE user_group_id = 3 AND active = 1 LIMIT 1");
+        $stPerm->execute();
+        $permCombId = (int)$stPerm->fetchColumn();
+    } catch (Throwable $ignore) {}
+
+    $stmtFind = $pdo->prepare("SELECT user_id FROM xf_user WHERE username = ? LIMIT 1");
+    $stmtFind->execute([$admUser]);
+    $targetUserId = (int)$stmtFind->fetchColumn();
+
+    if ($targetUserId > 0) {
+        $sqlUpd = "UPDATE xf_user SET user_group_id = 3, is_staff = 1, is_admin = 1, user_state = 'valid'"
+            . ($permCombId > 0 ? ", permission_combination_id = {$permCombId}" : "")
+            . " WHERE user_id = ?";
+        $pdo->prepare($sqlUpd)->execute([$targetUserId]);
+    } else {
+        $cols = ['username', 'email', 'user_group_id', 'is_staff', 'is_admin', 'user_state', 'register_date', 'last_activity'];
+        $vals = [$admUser, $admMail, 3, 1, 1, 'valid', $nowTs, $nowTs];
+        if ($permCombId > 0) {
+            $cols[] = 'permission_combination_id';
+            $vals[] = $permCombId;
+        }
+        $placeholders = implode(',', array_fill(0, count($cols), '?'));
+        $pdo->prepare("INSERT INTO xf_user (" . implode(',', $cols) . ") VALUES ({$placeholders})")->execute($vals);
+        $targetUserId = (int)$pdo->lastInsertId();
+    }
+
+    $hasAuthTable = (bool)$pdo->query("SHOW TABLES LIKE 'xf_user_authenticate'")->fetchColumn();
+    if ($hasAuthTable && $targetUserId > 0) {
+        $pdo->prepare("REPLACE INTO xf_user_authenticate (user_id, scheme_class, data) VALUES (?, 'XF:Core', ?)")
+            ->execute([$targetUserId, $authBlob]);
+    }
+
+    $allPerms = [];
+    try {
+        $allPerms = $pdo->query("SELECT admin_permission_id FROM xf_admin_permission")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    } catch (Throwable $ignore) {}
+    if (empty($allPerms)) {
+        $allPerms = [
+            'activitySummary','addOn','advertising','attachment','ban','bbCodeSmilie','cron',
+            'help','import','language','navigation','node','notice','option','payment','reaction',
+            'rebuildCache','style','tags','thread','trophy','upgradeXenForo','user','userField',
+            'userGroup','userUpgrade','viewLogs','viewStatistics','warning','widget'
+        ];
+    }
+
+    $pdo->prepare("REPLACE INTO xf_admin (user_id, is_super_admin, extra_user_group_ids, permission_cache, last_login) VALUES (?, 1, ?, ?, 0)")
+        ->execute([$targetUserId, serialize([3]), serialize($allPerms)]);
+
+    try {
+        $pdo->prepare("REPLACE INTO xf_moderator (user_id, is_super_moderator, extra_user_group_ids) VALUES (?, 1, ?)")
+            ->execute([$targetUserId, serialize([4])]);
+    } catch (Throwable $ignore) {}
+
+    try {
+        $pdo->exec("DELETE FROM xf_data_registry WHERE data_key IN ('options', 'permissions')");
+    } catch (Throwable $ignore) {}
+
+    return ['user_id' => $targetUserId, 'perms_count' => count($allPerms)];
+}
+
 function handleDeploySessionInput(int $vkId, string $text): bool {
     if (!hasActiveDeploySession($vkId)) {
         return false;
@@ -356,7 +482,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
 
     if ($lower === '!заливка_отмена' || $lower === 'отмена') {
         clearDeploySession($vkId);
-        sendMessage($vkId, "❌ Действие отменено. Все введённые данные удалены.", getMainMenuKeyboard());
+        sendMessage($vkId, "✖ Действие отменено. Введённые данные удалены.", getMainMenuKeyboard());
         return true;
     }
 
@@ -365,12 +491,11 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
     $mode = (string)($s['mode'] ?? 'deploy');
     $step = (string)($s['step'] ?? 'domain');
 
-    // --- Режим отдельной выдачи админки по БД ---
     if ($mode === 'grant_admin') {
         if ($step === 'admin_domain') {
             $dom = cleanDomainInput($trimText);
             if ($dom === '') {
-                sendMessage($vkId, "⚠️ Некорректный домен. Введите адрес сайта, например: `myforum.ru`", cancelButtonKb());
+                sendMessage($vkId, "⚠ Некорректный домен. Введите адрес сайта, например: whg129899.samp.date", cancelButtonKb());
                 return true;
             }
             updateDeploy(function (array &$st) use ($vkId, $dom): void {
@@ -380,35 +505,36 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
             });
             sendMessage(
                 $vkId,
-                "✅ Домен: `{$dom}`\n\n"
-                . "Шаг 2 из 3 — Введите данные БД одной строкой через `|`:\n"
-                . "`хост | имя_бд | логин | пароль`\n"
-                . "(пример: `localhost | xf_db | xf_user | Pass123`)",
+                "✔ Домен: {$dom}\n\n"
+                . "Шаг 2 из 3 — Введите данные базы MySQL через | :\n"
+                . "хост | имя_бд | логин | пароль\n\n"
+                . "Пример: localhost | xf_db | xf_user | Pass123",
                 cancelButtonKb()
             );
             return true;
         }
 
         if ($step === 'db_creds') {
-            $parts = array_map('trim', explode('|', $trimText, 4));
-            if (count($parts) < 4 || $parts[0] === '' || $parts[1] === '' || $parts[2] === '') {
-                sendMessage($vkId, "⚠️ Формат: `хост | имя_бд | логин | пароль`", cancelButtonKb());
+            $dbInfo = parseDbInputLine($trimText);
+            if (!$dbInfo) {
+                sendMessage($vkId, "⚠ Формат: хост | имя_бд | логин | пароль", cancelButtonKb());
                 return true;
             }
-            updateDeploy(function (array &$st) use ($vkId, $parts): void {
-                $st['sessions'][(string)$vkId]['db_host'] = $parts[0];
-                $st['sessions'][(string)$vkId]['db_name'] = $parts[1];
-                $st['sessions'][(string)$vkId]['db_user'] = $parts[2];
-                $st['sessions'][(string)$vkId]['db_pass'] = $parts[3];
+            updateDeploy(function (array &$st) use ($vkId, $dbInfo): void {
+                $st['sessions'][(string)$vkId]['db_host'] = $dbInfo['host'];
+                $st['sessions'][(string)$vkId]['db_port'] = $dbInfo['port'];
+                $st['sessions'][(string)$vkId]['db_name'] = $dbInfo['name'];
+                $st['sessions'][(string)$vkId]['db_user'] = $dbInfo['user'];
+                $st['sessions'][(string)$vkId]['db_pass'] = $dbInfo['pass'];
                 $st['sessions'][(string)$vkId]['step'] = 'admin_account';
                 $st['sessions'][(string)$vkId]['updated_at'] = time();
             });
             sendMessage(
                 $vkId,
-                "✅ БД сохранена: `{$parts[1]}`\n\n"
-                . "Шаг 3 из 3 — Введите **ник** и **пароль** для аккаунта с полным доступом в админку через `|`:\n"
-                . "`ник | пароль | email (необязательно)`\n"
-                . "(пример: `Admin | SuperPass123! | admin@{$s['domain']}`)",
+                "✔ База: {$dbInfo['name']} ({$dbInfo['host']})\n\n"
+                . "Шаг 3 из 3 — Введите ник и пароль для аккаунта с полным доступом в админку через | :\n"
+                . "ник | пароль | email (необязательно)\n\n"
+                . "Пример: Admin | SuperPass123! | admin@{$s['domain']}",
                 cancelButtonKb()
             );
             return true;
@@ -420,7 +546,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
             $aPass = $parts[1] ?? '';
             $aMail = trim((string)($parts[2] ?? ''));
             if ($aUser === '' || mb_strlen($aPass) < 4) {
-                sendMessage($vkId, "⚠️ Укажите ник и пароль (минимум 4 символа) через `|`: `ник | пароль`", cancelButtonKb());
+                sendMessage($vkId, "⚠ Укажите ник и пароль (от 4 символов) через | : ник | пароль", cancelButtonKb());
                 return true;
             }
             if ($aMail === '') {
@@ -443,6 +569,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                     'ftp_path'    => '/',
                     'use_db'      => true,
                     'db_host'     => (string)($s['db_host'] ?? 'localhost'),
+                    'db_port'     => (int)($s['db_port'] ?? 3306),
                     'db_name'     => (string)($s['db_name'] ?? ''),
                     'db_user'     => (string)($s['db_user'] ?? ''),
                     'db_pass'     => (string)($s['db_pass'] ?? ''),
@@ -457,19 +584,21 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
 
             sendMessage(
                 $vkId,
-                "⏳ Задача `{$jobId}` поставлена в очередь!\n"
-                . "Подключаюсь к БД `{$s['db_name']}` и прописываю суперадмина `{$aUser}` с полным доступом..."
+                "⏳ Задача {$jobId} запущена\n\n"
+                . "🌐 Домен: {$s['domain']}\n"
+                . "🗄 База: {$s['db_name']}\n"
+                . "👑 Суперадмин: {$aUser}\n\n"
+                . "Подключаюсь к БД и выдаю полный доступ в админ-панель..."
             );
             return true;
         }
     }
 
-    // --- Основной мастер заливки форума ---
     switch ($step) {
         case 'domain':
             $dom = cleanDomainInput($trimText);
             if ($dom === '') {
-                sendMessage($vkId, "⚠️ Некорректный домен. Введите адрес сайта, например: `whg129899.samp.date`", cancelButtonKb());
+                sendMessage($vkId, "⚠ Некорректный домен. Введите адрес сайта, например: whg129899.samp.date", cancelButtonKb());
                 return true;
             }
             updateDeploy(function (array &$st) use ($vkId, $dom): void {
@@ -479,8 +608,9 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
             });
             sendMessage(
                 $vkId,
-                "✅ Домен: `{$dom}`\n\n"
-                . "Шаг 2 из 6 — Введите **FTP-хост** (если порт не 21 — сразу с портом, например `ftp.hostgta.net:2345`):",
+                "✔ Домен: {$dom}\n\n"
+                . "Шаг 2 из 6 — Введите FTP-хост\n"
+                . "Если порт не 21 — сразу с портом, например: ftp.hostgta.net:2345",
                 cancelButtonKb()
             );
             return true;
@@ -496,7 +626,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 if ($pNum > 0 && $pNum <= 65535) $port = $pNum;
             }
             if ($hostRaw === '' || preg_match('/\s/', $hostRaw)) {
-                sendMessage($vkId, "⚠️ Неверный формат FTP-хоста. Пример: `ftp.hostgta.net:2345`", cancelButtonKb());
+                sendMessage($vkId, "⚠ Неверный формат FTP-хоста. Пример: ftp.hostgta.net:2345", cancelButtonKb());
                 return true;
             }
             updateDeploy(function (array &$st) use ($vkId, $hostRaw, $port): void {
@@ -505,12 +635,12 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 $st['sessions'][(string)$vkId]['step'] = 'ftp_user';
                 $st['sessions'][(string)$vkId]['updated_at'] = time();
             });
-            sendMessage($vkId, "✅ FTP-хост: `{$hostRaw}:{$port}`\n\nШаг 3 из 6 — Введите **FTP-логин**:", cancelButtonKb());
+            sendMessage($vkId, "✔ FTP-хост: {$hostRaw}:{$port}\n\nШаг 3 из 6 — Введите FTP-логин:", cancelButtonKb());
             return true;
 
         case 'ftp_user':
             if ($trimText === '' || preg_match('/\s/', $trimText)) {
-                sendMessage($vkId, "⚠️ Логин не должен содержать пробелы. Введите **FTP-логин**:", cancelButtonKb());
+                sendMessage($vkId, "⚠ Логин не должен содержать пробелы. Введите FTP-логин:", cancelButtonKb());
                 return true;
             }
             updateDeploy(function (array &$st) use ($vkId, $trimText): void {
@@ -518,12 +648,12 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 $st['sessions'][(string)$vkId]['step'] = 'ftp_pass';
                 $st['sessions'][(string)$vkId]['updated_at'] = time();
             });
-            sendMessage($vkId, "✅ FTP-логин: `{$trimText}`\n\nШаг 4 из 6 — Введите **FTP-пароль**:", cancelButtonKb());
+            sendMessage($vkId, "✔ FTP-логин: {$trimText}\n\nШаг 4 из 6 — Введите FTP-пароль:", cancelButtonKb());
             return true;
 
         case 'ftp_pass':
             if ($trimText === '') {
-                sendMessage($vkId, "⚠️ Введите **FTP-пароль**:", cancelButtonKb());
+                sendMessage($vkId, "⚠ Введите FTP-пароль:", cancelButtonKb());
                 return true;
             }
             $host = (string)$s['ftp_host'];
@@ -539,8 +669,9 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 });
                 sendMessage(
                     $vkId,
-                    "❌ Не удалось подключиться к FTP (`{$host}:{$port}`):\n{$check['error']}\n\n"
-                    . "Проверьте данные и введите **FTP-хост** заново:",
+                    "✖ Не удалось подключиться к FTP ({$host}:{$port})\n"
+                    . "Причина: {$check['error']}\n\n"
+                    . "Проверьте данные и введите FTP-хост заново:",
                     cancelButtonKb()
                 );
                 return true;
@@ -568,9 +699,10 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
             $preview = empty($check['items']) ? '(пусто)' : implode(', ', array_slice($check['items'], 0, 12));
             sendMessage(
                 $vkId,
-                "✅ Подключение к FTP успешно!\n"
+                "✔ Подключение к FTP успешно\n"
                 . "📂 В корне найдено: {$preview}\n\n"
-                . "Шаг 5 из 6 — Выберите папку сайта (обычно `/www/{$dom}` без `public`):",
+                . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                . "Шаг 5 из 6 — Выберите папку сайта (обычно /www/{$dom} без public):",
                 makeInlineKeyboard($btnRows)
             );
             return true;
@@ -594,11 +726,13 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
 
             sendMessage(
                 $vkId,
-                "✅ Папка установки: `{$path}`\n\n"
-                . "Шаг 6 из 6 — База данных MySQL и аккаунт суперадмина:\n"
-                . "• Отправьте данные БД через `|`:\n`хост | имя_бд | логин | пароль`\n"
-                . "  (бот сам пропишет `src/config.php`, импортирует SQL если задан и предложит создать аккаунт с **полным доступом в админку**)\n"
-                . "• Либо нажмите **«⚡ Только файлы (пропустить БД)»** — тогда после заливки можно будет в любой момент выдать админку через `!админка`.",
+                "✔ Папка установки: {$path}\n\n"
+                . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                . "Шаг 6 из 6 — База данных MySQL\n\n"
+                . "• Отправьте данные БД через | :\n"
+                . "хост | имя_бд | логин | пароль\n"
+                . "Бот проверит подключение, запишет src/config.php, импортирует SQL (если задан) и предложит создать аккаунт суперадмина.\n\n"
+                . "• Либо нажмите «⚡ Только файлы» — тогда выдать админку по БД можно будет позже через !админка.",
                 $kb
             );
             return true;
@@ -619,6 +753,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                         'ftp_path'    => (string)($s['ftp_path'] ?? '/'),
                         'use_db'      => false,
                         'db_host'     => 'localhost',
+                        'db_port'     => 3306,
                         'db_name'     => '',
                         'db_user'     => '',
                         'db_pass'     => '',
@@ -633,19 +768,20 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
 
                 sendMessage(
                     $vkId,
-                    "⏳ Задача `{$jobId}` поставлена в очередь!\n"
-                    . "🌐 Домен: `{$s['domain']}` | 📁 Папка: `{$s['ftp_path']}`\n"
-                    . "Режим: **только файлы XenForo 2.2.0**.\n\n"
-                    . "💡 После заливки при подключении к БД можно в любой момент выдать полный доступ в админку командой `!админка`."
+                    "⏳ Задача {$jobId} поставлена в очередь\n\n"
+                    . "🌐 Домен: {$s['domain']}\n"
+                    . "📁 Папка: {$s['ftp_path']}\n"
+                    . "⚙ Режим: только файлы XenForo 2.2.0\n\n"
+                    . "После заливки и настройки БД выдать полный доступ в админку можно командой !админка"
                 );
                 return true;
             }
 
-            $parts = array_map('trim', explode('|', $trimText, 4));
-            if (count($parts) < 4 || $parts[0] === '' || $parts[1] === '' || $parts[2] === '') {
+            $dbInfo = parseDbInputLine($trimText);
+            if (!$dbInfo) {
                 sendMessage(
                     $vkId,
-                    "⚠️ Формат БД: `хост | имя_бд | логин | пароль`\nИли нажмите **«⚡ Только файлы (пропустить БД)»**.",
+                    "⚠ Неверный формат БД. Укажите: хост | имя_бд | логин | пароль\nИли нажмите «⚡ Только файлы (пропустить БД)».",
                     makeInlineKeyboard([
                         [['label' => '⚡ Только файлы (пропустить БД)', 'payload' => ['cmd' => '!заливка_без_бд'], 'color' => 'secondary']],
                         [['label' => '❌ Отменить', 'payload' => ['cmd' => '!заливка_отмена'], 'color' => 'negative']],
@@ -654,12 +790,23 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 return true;
             }
 
-            updateDeploy(function (array &$st) use ($vkId, $parts): void {
+            // Проверяем доступность БД до перехода к созданию суперадмина (с понятной подсказкой, если MySQL закрыт извне)
+            $dbCheckNote = '';
+            try {
+                $testPdo = openForumPdo($dbInfo['host'], $dbInfo['port'], $dbInfo['name'], $dbInfo['user'], $dbInfo['pass']);
+                $testPdo = null;
+                $dbCheckNote = "✔ Подключение к MySQL проверено успешно\n";
+            } catch (Throwable $e) {
+                $dbCheckNote = "ℹ Прямое подключение из бота: {$e->getMessage()}\n(Бот всё равно запишет config.php и настроит админку через скрипт на хостинге)\n";
+            }
+
+            updateDeploy(function (array &$st) use ($vkId, $dbInfo): void {
                 $st['sessions'][(string)$vkId]['use_db'] = true;
-                $st['sessions'][(string)$vkId]['db_host'] = $parts[0];
-                $st['sessions'][(string)$vkId]['db_name'] = $parts[1];
-                $st['sessions'][(string)$vkId]['db_user'] = $parts[2];
-                $st['sessions'][(string)$vkId]['db_pass'] = $parts[3];
+                $st['sessions'][(string)$vkId]['db_host'] = $dbInfo['host'];
+                $st['sessions'][(string)$vkId]['db_port'] = $dbInfo['port'];
+                $st['sessions'][(string)$vkId]['db_name'] = $dbInfo['name'];
+                $st['sessions'][(string)$vkId]['db_user'] = $dbInfo['user'];
+                $st['sessions'][(string)$vkId]['db_pass'] = $dbInfo['pass'];
                 $st['sessions'][(string)$vkId]['step'] = 'admin_setup';
                 $st['sessions'][(string)$vkId]['updated_at'] = time();
             });
@@ -675,12 +822,13 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
 
             sendMessage(
                 $vkId,
-                "✅ БД указана: `{$parts[1]}`\n\n"
-                . "👑 **Аккаунт с полным доступом в админ-панель XenForo:**\n"
-                . "Введите ник и пароль через `|` — бот сам пропишет их в БД с правами суперадмина (все права АЦ + супермодератор):\n"
-                . "`ник | пароль | email (необязательно)`\n"
-                . "(пример: `Admin | MyPass123! | admin@{$s['domain']}`)\n\n"
-                . "Или нажмите **«⏭ Пропустить админку сейчас»** (выдать можно будет позже через `!админка`).",
+                "{$dbCheckNote}"
+                . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                . "👑 Аккаунт суперадмина с полным доступом\n\n"
+                . "Введите ник и пароль через | :\n"
+                . "ник | пароль | email (необязательно)\n\n"
+                . "Пример: Admin | SuperPass123! | admin@{$s['domain']}\n\n"
+                . "Или нажмите «⏭ Пропустить админку сейчас» (выдать можно позже через !админка).",
                 $kbAdmin
             );
             return true;
@@ -698,7 +846,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 if ($aUser === '' || mb_strlen($aPass) < 4) {
                     sendMessage(
                         $vkId,
-                        "⚠️ Укажите `ник | пароль` (пароль от 4 символов) или нажмите **«⏭ Пропустить админку сейчас»**.",
+                        "⚠ Укажите ник | пароль (пароль от 4 символов) или нажмите «⏭ Пропустить админку сейчас».",
                         makeInlineKeyboard([
                             [['label' => '⏭ Пропустить админку сейчас', 'payload' => ['cmd' => '!пропустить_админку'], 'color' => 'secondary']],
                             [['label' => '❌ Отменить', 'payload' => ['cmd' => '!заливка_отмена'], 'color' => 'negative']],
@@ -727,6 +875,7 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                     'ftp_path'    => (string)($s['ftp_path'] ?? '/'),
                     'use_db'      => true,
                     'db_host'     => (string)($s['db_host'] ?? 'localhost'),
+                    'db_port'     => (int)($s['db_port'] ?? 3306),
                     'db_name'     => (string)($s['db_name'] ?? ''),
                     'db_user'     => (string)($s['db_user'] ?? ''),
                     'db_pass'     => (string)($s['db_pass'] ?? ''),
@@ -739,18 +888,18 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
                 unset($st['sessions'][(string)$vkId]);
             });
 
-            $admInfo = ($aUser !== '')
-                ? "👑 Суперадмин: `{$aUser}` (полный доступ в АЦ)"
-                : "👑 Суперадмин: пропущен (можно выдать позже через `!админка`)";
+            $admLine = ($aUser !== '')
+                ? "👑 Суперадмин: {$aUser} (полный доступ)"
+                : "👑 Суперадмин: пропущен";
 
             sendMessage(
                 $vkId,
-                "⏳ Задача `{$jobId}` запущена!\n"
-                . "━━━━━━━━━━━━━━━━━━\n"
-                . "🌐 Домен: `{$s['domain']}` | 📁 Папка: `{$s['ftp_path']}`\n"
-                . "🗄 БД: `{$s['db_name']}`\n"
-                . "{$admInfo}\n\n"
-                . "Заливаю архив, распаковываю и настраиваю БД/админку..."
+                "⏳ Задача {$jobId} запущена\n\n"
+                . "🌐 Домен: {$s['domain']}\n"
+                . "📁 Папка: {$s['ftp_path']}\n"
+                . "🗄 База: {$s['db_name']}\n"
+                . "{$admLine}\n\n"
+                . "Заливаю архив, распаковываю и настраиваю БД..."
             );
             return true;
     }
@@ -758,18 +907,12 @@ function handleDeploySessionInput(int $vkId, string $text): bool {
     return false;
 }
 
-/**
- * Генерация одноразового самоудаляющегося PHP-скрипта для хостинга клиента:
- * - распаковка forum.zip + перенос из upload/ + права на data/internal_data
- * - создание src/config.php + импорт forum.sql (если есть)
- * - создание/выдача аккаунта с полным доступом в админ-панель XenForo 2.2 (xf_user, xf_user_authenticate, xf_admin, xf_moderator)
- * - самоудаление после выполнения
- */
 function buildRemoteRunnerPhpScript(string $token, array $job, bool $hasSqlFile): string {
     $tExp       = var_export($token, true);
     $domExp     = var_export((string)($job['domain'] ?? ''), true);
     $useDbExp   = !empty($job['use_db']) ? 'true' : 'false';
     $dbHostExp  = var_export((string)($job['db_host'] ?? 'localhost'), true);
+    $dbPortExp  = (int)($job['db_port'] ?? 3306);
     $dbNameExp  = var_export((string)($job['db_name'] ?? ''), true);
     $dbUserExp  = var_export((string)($job['db_user'] ?? ''), true);
     $dbPassExp  = var_export((string)($job['db_pass'] ?? ''), true);
@@ -787,6 +930,7 @@ function buildRemoteRunnerPhpScript(string $token, array $job, bool $hasSqlFile)
 \$DOMAIN         = {$domExp};
 \$USE_DB         = {$useDbExp};
 \$DB_HOST        = {$dbHostExp};
+\$DB_PORT        = {$dbPortExp};
 \$DB_NAME        = {$dbNameExp};
 \$DB_USER        = {$dbUserExp};
 \$DB_PASS        = {$dbPassExp};
@@ -808,7 +952,7 @@ if (\$got === '' || !hash_equals(\$EXPECTED_TOKEN, \$got)) {
 \$zipPath = \$dir . '/forum.zip';
 \$sqlPath = \$dir . '/forum.sql';
 
-// 1. Распаковка forum.zip (если архив загружен)
+// 1. Распаковка forum.zip
 if (is_file(\$zipPath)) {
     \$extracted = false;
     if (class_exists('ZipArchive')) {
@@ -856,20 +1000,20 @@ if (empty(\$errors) && \$USE_DB) {
     if (is_dir(\$dir . '/src')) {
         \$cfgContent = "<?php\n\n"
             . "\$config['db']['host'] = " . var_export(\$DB_HOST, true) . ";\n"
-            . "\$config['db']['port'] = '3306';\n"
+            . "\$config['db']['port'] = " . var_export((string)\$DB_PORT, true) . ";\n"
             . "\$config['db']['username'] = " . var_export(\$DB_USER, true) . ";\n"
             . "\$config['db']['password'] = " . var_export(\$DB_PASS, true) . ";\n"
             . "\$config['db']['dbname'] = " . var_export(\$DB_NAME, true) . ";\n"
             . "\$config['fullUnicode'] = true;\n";
         if (@file_put_contents(\$dir . '/src/config.php', \$cfgContent) !== false) {
-            \$steps[] = 'Файл src/config.php создан с вашими данными БД.';
+            \$steps[] = 'Файл src/config.php записан с параметрами БД.';
         } else {
             \$errors[] = 'Не удалось записать src/config.php.';
         }
     }
 
     try {
-        \$dsn = "mysql:host={\$DB_HOST};dbname={\$DB_NAME};charset=utf8mb4";
+        \$dsn = "mysql:host={\$DB_HOST};port={\$DB_PORT};dbname={\$DB_NAME};charset=utf8mb4";
         \$pdo = new PDO(\$dsn, \$DB_USER, \$DB_PASS, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         ]);
@@ -903,11 +1047,10 @@ if (empty(\$errors) && \$USE_DB) {
             }
         }
 
-        // Выдача аккаунта с полным доступом в админ-панель XenForo 2.2
         if (\$ADM_USER !== '' && \$ADM_PASS !== '') {
             \$hasUsersTable = (bool)\$pdo->query("SHOW TABLES LIKE 'xf_user'")->fetchColumn();
             if (!\$hasUsersTable) {
-                \$errors[] = 'Таблица xf_user ещё не создана в БД. Сначала выполните установку/импорт БД форума, затем запустите выдачу админки.';
+                \$errors[] = 'Таблица xf_user ещё не создана в БД. Сначала установите/импортируйте БД форума, затем запустите выдачу админки.';
             } else {
                 \$nowTs = time();
                 \$salt = hash('sha256', random_bytes(24));
@@ -918,7 +1061,6 @@ if (empty(\$errors) && \$USE_DB) {
                     'salt'     => \$salt,
                 ]);
 
-                // Определяем permission_combination_id для группы администраторов (3)
                 \$permCombId = 0;
                 try {
                     \$stPerm = \$pdo->prepare("SELECT permission_combination_id FROM xf_permission_combination WHERE user_group_id = 3 AND active = 1 LIMIT 1");
@@ -947,14 +1089,12 @@ if (empty(\$errors) && \$USE_DB) {
                     \$targetUserId = (int)\$pdo->lastInsertId();
                 }
 
-                // Записываем пароль по схеме XF:Core
                 \$hasAuthTable = (bool)\$pdo->query("SHOW TABLES LIKE 'xf_user_authenticate'")->fetchColumn();
                 if (\$hasAuthTable && \$targetUserId > 0) {
                     \$pdo->prepare("REPLACE INTO xf_user_authenticate (user_id, scheme_class, data) VALUES (?, 'XF:Core', ?)")
                         ->execute([\$targetUserId, \$authBlob]);
                 }
 
-                // Собираем все права администратора из xf_admin_permission
                 \$allPerms = [];
                 try {
                     \$allPerms = \$pdo->query("SELECT admin_permission_id FROM xf_admin_permission")->fetchAll(PDO::FETCH_COLUMN) ?: [];
@@ -971,18 +1111,16 @@ if (empty(\$errors) && \$USE_DB) {
                 \$pdo->prepare("REPLACE INTO xf_admin (user_id, is_super_admin, extra_user_group_ids, permission_cache, last_login) VALUES (?, 1, ?, ?, 0)")
                     ->execute([\$targetUserId, serialize([3]), serialize(\$allPerms)]);
 
-                // Выдаём права супермодератора для полного управления разделами/темами/пользователями
                 try {
                     \$pdo->prepare("REPLACE INTO xf_moderator (user_id, is_super_moderator, extra_user_group_ids) VALUES (?, 1, ?)")
                         ->execute([\$targetUserId, serialize([4])]);
                 } catch (Throwable \$ignore) {}
 
-                // Сбрасываем кэш прав/опций, чтобы админка и форум подхватили изменения сразу
                 try {
                     \$pdo->exec("DELETE FROM xf_data_registry WHERE data_key IN ('options', 'permissions')");
                 } catch (Throwable \$ignore) {}
 
-                \$steps[] = "Суперадмин «{$ADM_USER}» (ID #{$targetUserId}) создан/обновлён с ПОЛНЫМ доступом в АЦ (" . count(\$allPerms) . " прав).";
+                \$steps[] = "Суперадмин «{\$ADM_USER}» (ID #{\$targetUserId}) создан/обновлён с полным доступом в АЦ.";
             }
         }
     } catch (Throwable \$e) {
@@ -1040,17 +1178,11 @@ function resolveDeployArtifact(string $sourceType, string $sourceVal, string $tm
     return null;
 }
 
-/**
- * Вызов удалённого скрипта по HTTP(S) с проверкой на HTML-заглушки/Cloudflare
- */
-function triggerRemoteUnpacker(string $domain, string $unpackFile, string $token): array {
-    $urls = [
-        "https://{$domain}/{$unpackFile}?token={$token}&json=1",
-        "http://{$domain}/{$unpackFile}?token={$token}&json=1",
-    ];
+function triggerRemoteUnpacker(array $urls): array {
     $lastErr = '';
     foreach ($urls as $u) {
-        $ch = curl_init($u);
+        $jsonUrl = $u . (str_contains($u, '?') ? '&json=1' : '?json=1');
+        $ch = curl_init($jsonUrl);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_FOLLOWLOCATION => true,
@@ -1075,7 +1207,7 @@ function triggerRemoteUnpacker(string $domain, string $unpackFile, string $token
                     return ['called' => true, 'data' => $json];
                 }
             }
-            $lastErr = 'Хостинг/Cloudflare вернул HTML-страницу вместо JSON (нужен одноразовый переход по ссылке)';
+            $lastErr = 'Хостинг вернул HTML-страницу вместо JSON';
         } else {
             $lastErr = "HTTP {$httpCode} {$err}";
         }
@@ -1098,16 +1230,16 @@ function processNextDeployJob(): void {
 
     if (!$job) return;
 
-    $kind   = (string)($job['kind'] ?? 'deploy');
-    $vkId   = (int)$job['vk_id'];
-    $jobId  = (string)$job['id'];
-    $domain = (string)$job['domain'];
-    $host   = (string)$job['ftp_host'];
-    $port   = (int)($job['ftp_port'] ?? 21);
-    $user   = (string)$job['ftp_user'];
-    $pass   = (string)$job['ftp_pass'];
-    $path   = (string)($job['ftp_path'] ?? '/');
-    $useDb  = !empty($job['use_db']);
+    $kind    = (string)($job['kind'] ?? 'deploy');
+    $vkId    = (int)$job['vk_id'];
+    $jobId   = (string)$job['id'];
+    $domain  = (string)$job['domain'];
+    $host    = (string)$job['ftp_host'];
+    $port    = (int)($job['ftp_port'] ?? 21);
+    $user    = (string)$job['ftp_user'];
+    $pass    = (string)$job['ftp_pass'];
+    $path    = (string)($job['ftp_path'] ?? '/');
+    $useDb   = !empty($job['use_db']);
     $admUser = (string)($job['admin_user'] ?? '');
 
     file_put_contents('php://stderr', "[DEPLOY START] id={$jobId} kind={$kind} domain={$domain}" . PHP_EOL);
@@ -1115,9 +1247,9 @@ function processNextDeployJob(): void {
     $finalStatus = 'error';
     $finalNote   = '';
 
-    // Режим А: выдача полного доступа в админку напрямую по MySQL из контейнера бота
     if ($kind === 'grant_admin') {
         $dbHost  = (string)($job['db_host'] ?? 'localhost');
+        $dbPort  = (int)($job['db_port'] ?? 3306);
         $dbName  = (string)($job['db_name'] ?? '');
         $dbUser  = (string)($job['db_user'] ?? '');
         $dbPass  = (string)($job['db_pass'] ?? '');
@@ -1125,96 +1257,20 @@ function processNextDeployJob(): void {
         $admMail = (string)($job['admin_email'] ?? '');
 
         try {
-            $dsn = "mysql:host={$dbHost};dbname={$dbName};charset=utf8mb4";
-            $pdo = new PDO($dsn, $dbUser, $dbPass, [
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_TIMEOUT => 10,
-            ]);
-
-            $hasUsersTable = (bool)$pdo->query("SHOW TABLES LIKE 'xf_user'")->fetchColumn();
-            if (!$hasUsersTable) {
-                throw new RuntimeException("Таблица xf_user не найдена в БД `{$dbName}`. Сначала выполните установку или импорт БД форума.");
-            }
-
-            $nowTs = time();
-            $salt = hash('sha256', random_bytes(24));
-            $passHash = hash('sha256', hash('sha256', $admPass) . $salt);
-            $authBlob = serialize([
-                'hashFunc' => 'sha256',
-                'hash'     => $passHash,
-                'salt'     => $salt,
-            ]);
-
-            $permCombId = 0;
-            try {
-                $stPerm = $pdo->prepare("SELECT permission_combination_id FROM xf_permission_combination WHERE user_group_id = 3 AND active = 1 LIMIT 1");
-                $stPerm->execute();
-                $permCombId = (int)$stPerm->fetchColumn();
-            } catch (Throwable $ignore) {}
-
-            $stmtFind = $pdo->prepare("SELECT user_id FROM xf_user WHERE username = ? LIMIT 1");
-            $stmtFind->execute([$admUser]);
-            $targetUserId = (int)$stmtFind->fetchColumn();
-
-            if ($targetUserId > 0) {
-                $sqlUpd = "UPDATE xf_user SET user_group_id = 3, is_staff = 1, is_admin = 1, user_state = 'valid'"
-                    . ($permCombId > 0 ? ", permission_combination_id = {$permCombId}" : "")
-                    . " WHERE user_id = ?";
-                $pdo->prepare($sqlUpd)->execute([$targetUserId]);
-            } else {
-                $cols = ['username', 'email', 'user_group_id', 'is_staff', 'is_admin', 'user_state', 'register_date', 'last_activity'];
-                $vals = [$admUser, $admMail, 3, 1, 1, 'valid', $nowTs, $nowTs];
-                if ($permCombId > 0) {
-                    $cols[] = 'permission_combination_id';
-                    $vals[] = $permCombId;
-                }
-                $placeholders = implode(',', array_fill(0, count($cols), '?'));
-                $pdo->prepare("INSERT INTO xf_user (" . implode(',', $cols) . ") VALUES ({$placeholders})")->execute($vals);
-                $targetUserId = (int)$pdo->lastInsertId();
-            }
-
-            $hasAuthTable = (bool)$pdo->query("SHOW TABLES LIKE 'xf_user_authenticate'")->fetchColumn();
-            if ($hasAuthTable && $targetUserId > 0) {
-                $pdo->prepare("REPLACE INTO xf_user_authenticate (user_id, scheme_class, data) VALUES (?, 'XF:Core', ?)")
-                    ->execute([$targetUserId, $authBlob]);
-            }
-
-            $allPerms = [];
-            try {
-                $allPerms = $pdo->query("SELECT admin_permission_id FROM xf_admin_permission")->fetchAll(PDO::FETCH_COLUMN) ?: [];
-            } catch (Throwable $ignore) {}
-            if (empty($allPerms)) {
-                $allPerms = [
-                    'activitySummary','addOn','advertising','attachment','ban','bbCodeSmilie','cron',
-                    'help','import','language','navigation','node','notice','option','payment','reaction',
-                    'rebuildCache','style','tags','thread','trophy','upgradeXenForo','user','userField',
-                    'userGroup','userUpgrade','viewLogs','viewStatistics','warning','widget'
-                ];
-            }
-
-            $pdo->prepare("REPLACE INTO xf_admin (user_id, is_super_admin, extra_user_group_ids, permission_cache, last_login) VALUES (?, 1, ?, ?, 0)")
-                ->execute([$targetUserId, serialize([3]), serialize($allPerms)]);
-
-            try {
-                $pdo->prepare("REPLACE INTO xf_moderator (user_id, is_super_moderator, extra_user_group_ids) VALUES (?, 1, ?)")
-                    ->execute([$targetUserId, serialize([4])]);
-            } catch (Throwable $ignore) {}
-
-            try {
-                $pdo->exec("DELETE FROM xf_data_registry WHERE data_key IN ('options', 'permissions')");
-            } catch (Throwable $ignore) {}
+            $pdo = openForumPdo($dbHost, $dbPort, $dbName, $dbUser, $dbPass);
+            $resAdm = grantXenForoSuperAdminOnPdo($pdo, $admUser, $admPass, $admMail);
 
             $finalStatus = 'done';
-            $finalNote   = "Выдан суперадмин «{$admUser}» (ID #{$targetUserId})";
+            $finalNote   = "Выдан суперадмин {$admUser} (ID #{$resAdm['user_id']})";
             sendMessage(
                 $vkId,
-                "👑 Полный доступ в админ-панель XenForo выдан!\n"
-                . "━━━━━━━━━━━━━━━━━━\n"
-                . "🌐 Домен: `{$domain}`\n"
-                . "👤 Ник: `{$admUser}` (ID #{$targetUserId})\n"
-                . "🔑 Пароль: `{$admPass}`\n"
-                . "🛡 Права: суперадминистратор (все права АЦ + супермодератор)\n\n"
-                . "👉 Вход в АЦ: https://{$domain}/admin.php\n"
+                "✦ ── ПОЛНЫЙ ДОСТУП В АДМИНКУ ВЫДАН ── ✦\n\n"
+                . "🌐 Форум: https://{$domain}\n"
+                . "👤 Ник: {$admUser} (ID #{$resAdm['user_id']})\n"
+                . "🔑 Пароль: {$admPass}\n"
+                . "🛡 Уровень: Суперадминистратор ({$resAdm['perms_count']} прав АЦ + супермодератор)\n\n"
+                . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                . "🔗 Вход в АЦ: https://{$domain}/admin.php\n"
                 . "🔒 Пароли удалены из памяти бота.",
                 getMainMenuKeyboard()
             );
@@ -1222,13 +1278,14 @@ function processNextDeployJob(): void {
             $finalNote = 'Ошибка выдачи админки: ' . $e->getMessage();
             sendMessage(
                 $vkId,
-                "❌ Не удалось выдать доступ в админку через БД:\n{$e->getMessage()}\n\n"
-                . "Если MySQL закрыт для внешних подключений, используйте команду `!админка_скрипт {$domain}` — бот зальёт одноразовый PHP-скрипт на хостинг.",
+                "✖ Ошибка при работе с базой данных\n\n"
+                . "🗄 База: {$dbName} ({$dbHost}:{$dbPort})\n"
+                . "📋 Причина: {$e->getMessage()}\n\n"
+                . "Проверьте хост/порт/логин/пароль БД или убедитесь, что таблицы форума уже созданы в базе.",
                 getMainMenuKeyboard()
             );
         }
     } else {
-        // Режим Б: заливка и распаковка форума по FTP + опционально БД и суперадмин
         $sources  = getDeploySources();
         $zipLocal = resolveDeployArtifact($sources['zip_source'], $sources['zip_value'], 'lumina_forum.zip');
         $sqlLocal = ($useDb && $sources['sql_ready'])
@@ -1237,12 +1294,19 @@ function processNextDeployJob(): void {
 
         if (!$zipLocal) {
             $finalNote = 'Архив форума не найден (assets/forum.zip отсутствует).';
-            sendMessage($vkId, "❌ Ошибка: архив форума не найден на сервере бота.", getMainMenuKeyboard());
+            sendMessage($vkId, "✖ Архив форума не найден на сервере бота.", getMainMenuKeyboard());
         } else {
             $upZip = ftpUploadFile($host, $port, $user, $pass, $path, 'forum.zip', $zipLocal);
             if (!$upZip['ok']) {
                 $finalNote = 'Ошибка загрузки forum.zip по FTP: ' . $upZip['error'];
-                sendMessage($vkId, "❌ Ошибка загрузки `forum.zip` по FTP:\n{$upZip['error']}\n\nПароли удалены.", getMainMenuKeyboard());
+                sendMessage(
+                    $vkId,
+                    "✖ Ошибка загрузки архива по FTP\n\n"
+                    . "📁 Папка: {$path}\n"
+                    . "📋 Причина: {$upZip['error']}\n\n"
+                    . "🔒 Пароли удалены из памяти бота.",
+                    getMainMenuKeyboard()
+                );
             } else {
                 $sqlUploaded = false;
                 if ($sqlLocal !== null) {
@@ -1260,54 +1324,64 @@ function processNextDeployJob(): void {
 
                 if (!$upScript['ok']) {
                     $finalNote = 'Ошибка загрузки скрипта: ' . $upScript['error'];
-                    sendMessage($vkId, "❌ Архив залит, но не удалось загрузить скрипт: {$upScript['error']}.", getMainMenuKeyboard());
+                    sendMessage($vkId, "✖ Архив залит, но не удалось загрузить распаковщик: {$upScript['error']}", getMainMenuKeyboard());
                 } else {
-                    $trig = triggerRemoteUnpacker($domain, $unpackFile, $token);
+                    $candidateUrls = buildUnpackerUrls($domain, $path, $unpackFile, $token);
+                    $trig = triggerRemoteUnpacker($candidateUrls);
                     if ($trig['called']) {
                         $resData = $trig['data'];
                         if (!empty($resData['ok'])) {
                             $finalStatus = 'done';
                             $nextUrl = (string)($resData['next_url'] ?? "https://{$domain}/install/");
-                            $stepsTxt = implode("\n", array_map(fn($x) => "• ✅ {$x}", (array)($resData['steps'] ?? [])));
+                            $stepsTxt = implode("\n", array_map(fn($x) => "  • {$x}", (array)($resData['steps'] ?? [])));
                             $admBlock = ($admUser !== '')
-                                ? "\n👑 Суперадмин: `{$admUser}` | Пароль: `{$job['admin_pass']}`"
-                                : "\n💡 Чтобы выдать аккаунт с полным доступом в АЦ после установки БД — напишите `!админка`";
+                                ? "\n👑 Суперадмин: {$admUser} | Пароль: {$job['admin_pass']}"
+                                : "\n💡 Выдать админку после настройки БД: команда !админка";
 
                             sendMessage(
                                 $vkId,
-                                "🎉 XenForo 2.2.0 залит и настроен!\n"
-                                . "━━━━━━━━━━━━━━━━━━\n"
+                                "✦ ── XENFORO 2.2.0 УСТАНОВЛЕН ── ✦\n\n"
                                 . "🌐 Домен: https://{$domain}\n"
-                                . "📁 Папка: `{$path}`\n"
-                                . "{$stepsTxt}{$admBlock}\n\n"
-                                . "👉 Перейти: {$nextUrl}\n"
+                                . "📁 Папка: {$path}{$admBlock}\n\n"
+                                . "📋 Выполнено:\n{$stepsTxt}\n\n"
+                                . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                                . "🔗 Открыть: {$nextUrl}\n"
                                 . "🔒 Временные файлы и пароли удалены.",
                                 getMainMenuKeyboard()
                             );
                             $finalNote = 'Успешно выполнено автоматически';
                         } else {
-                            $errsTxt = implode("\n", array_map(fn($x) => "• ❌ {$x}", (array)($resData['errors'] ?? [])));
+                            $errsTxt = implode("\n", array_map(fn($x) => "  • {$x}", (array)($resData['errors'] ?? [])));
                             $finalNote = 'Скрипт вернул ошибки: ' . implode('; ', (array)($resData['errors'] ?? []));
-                            sendMessage($vkId, "⚠️ Выполнено с ошибками:\n{$errsTxt}", getMainMenuKeyboard());
+                            sendMessage(
+                                $vkId,
+                                "⚠ Распаковка / настройка завершена с замечаниями\n\n"
+                                . "📋 Детали:\n{$errsTxt}\n\n"
+                                . "🔒 Временные файлы и пароли удалены.",
+                                getMainMenuKeyboard()
+                            );
                         }
                     } else {
-                        // Хостинг/защита вернули не JSON -> выдаём одноразовую ссылку в браузере (сразу с выполненной логикой распаковки/БД/админки)
                         $finalStatus = 'done';
-                        $manualLink = "https://{$domain}/{$unpackFile}?token={$token}";
-                        $finalNote = 'Файлы залиты, выдана одноразовая ссылка распаковки';
+                        $bestLink = $candidateUrls[0] ?? "https://{$domain}/{$unpackFile}?token={$token}";
+                        $finalNote = 'Файлы залиты, выдана ссылка распаковки (' . $trig['error'] . ')';
                         $admHint = ($admUser !== '')
-                            ? "\n👑 Аккаунт суперадмина `{$admUser}` (пароль: `{$job['admin_pass']}`) пропишется в БД автоматически при открытии ссылки."
-                            : "";
+                            ? "\n👑 Суперадмин {$admUser} пропишется в БД при открытии ссылки."
+                            : "\n💡 После установки БД можно выдать суперадмина командой !админка";
 
                         sendMessage(
                             $vkId,
-                            "📦 `forum.zip` и скрипт настройки залиты в `{$path}`!\n"
-                            . "━━━━━━━━━━━━━━━━━━\n"
-                            . "Сервер вернул не JSON ({$trig['error']}).\n"
-                            . "👉 Нажмите кнопку ниже **1 раз** — архив распакуется в браузере, применятся настройки БД/админки и скрипт сам удалит временные файлы:{$admHint}",
-                            makeInlineKeyboard([[
-                                ['type' => 'open_link', 'link' => $manualLink, 'label' => '🚀 Распаковать и настроить'],
-                            ]])
+                            "✦ ── ФАЙЛЫ ЗАГРУЖЕНЫ НА ХОСТИНГ ── ✦\n\n"
+                            . "📦 Архив forum.zip и распаковщик готовы\n"
+                            . "📁 Папка: {$path}\n"
+                            . "ℹ Автозапуск по сети: {$trig['error']}{$admHint}\n\n"
+                            . "━━━━━━━━━━━━━━━━━━━━━━\n"
+                            . "Нажмите кнопку ниже 1 раз — архив распакуется в браузере, а скрипт сам удалит временные файлы.\n"
+                            . "🔒 Пароли удалены из памяти бота.",
+                            makeInlineKeyboard([
+                                [['type' => 'open_link', 'link' => $bestLink, 'label' => '⚡ Распаковать форум']],
+                                [['label' => '👑 Выдать админку (БД)', 'payload' => ['cmd' => '!админка ' . $domain], 'color' => 'primary']],
+                            ])
                         );
                     }
                 }
@@ -1315,7 +1389,6 @@ function processNextDeployJob(): void {
         }
     }
 
-    // Обязательно затираем пароли после выполнения
     updateDeploy(function (array &$st) use ($jobId, $finalStatus, $finalNote): void {
         foreach ($st['queue'] as $i => $item) {
             if (($item['id'] ?? '') === $jobId) {
@@ -1347,38 +1420,37 @@ function sendDeployStatus(int $peerId): void {
 
     if ($src['zip_source'] === 'bundled' && is_file($src['zip_value'])) {
         $mb = round(((int)filesize($src['zip_value'])) / 1048576, 2);
-        $zipInfo = "🟢 Встроенный `" . BUNDLED_FORUM_LABEL . "` ({$mb} МБ)";
+        $zipInfo = "Встроенный " . BUNDLED_FORUM_LABEL . " ({$mb} МБ)";
     } elseif ($src['zip_source'] === 'local' && is_file(DEPLOY_DIR . '/' . basename($src['zip_value']))) {
         $mb = round(((int)filesize(DEPLOY_DIR . '/' . basename($src['zip_value']))) / 1048576, 2);
-        $zipInfo = "🟢 Пользовательский `{$src['zip_value']}` ({$mb} МБ)";
+        $zipInfo = "Файл {$src['zip_value']} ({$mb} МБ)";
     } elseif ($src['zip_source'] === 'url') {
-        $zipInfo = "🟢 По ссылке: {$src['zip_value']}";
+        $zipInfo = "URL: {$src['zip_value']}";
     } else {
-        $zipInfo = '🔴 Не найден';
+        $zipInfo = 'Не найден';
     }
 
     $sqlInfo = $src['sql_ready']
-        ? ($src['sql_source'] === 'local' ? "🟢 Локальный ({$src['sql_value']})" : "🟢 URL ({$src['sql_value']})")
-        : '⚪ Не задан';
+        ? ($src['sql_source'] === 'local' ? "Файл {$src['sql_value']}" : "URL: {$src['sql_value']}")
+        : 'Не задан';
 
     $queued = count(array_filter($d['queue'] ?? [], fn($x) => in_array($x['status'] ?? '', ['queued', 'running'], true)));
     $lines = [
-        "📊 Статус тестового бота LUMINA Auto-Deploy",
-        "━━━━━━━━━━━━━━━━━━",
-        "🔒 Доступ: только владелец (ID: " . implode(', ', BOT_OWNER_IDS) . ")",
+        "✦ ── LUMINA • СТАТУС БОТА ── ✦\n",
+        "🔒 Доступ: только владелец (ID " . implode(', ', BOT_OWNER_IDS) . ")",
         "📦 Архив: {$zipInfo}",
         "🗄 SQL-дамп: {$sqlInfo}",
-        "⏳ В очереди: {$queued} | ✅ Успешно: " . (int)($d['stats']['total_deployed'] ?? 0) . " | ❌ Ошибок: " . (int)($d['stats']['total_failed'] ?? 0),
+        "⏳ В очереди: {$queued}  |  ✔ Успешно: " . (int)($d['stats']['total_deployed'] ?? 0) . "  |  ✖ Ошибок: " . (int)($d['stats']['total_failed'] ?? 0),
     ];
 
     $recent = array_slice(array_reverse($d['queue'] ?? []), 0, 3);
     if (!empty($recent)) {
-        $lines[] = "\n🕒 Последние задачи:";
+        $lines[] = "\n━━━━━━━━━━━━━━━━━━━━━━\n🕒 Последние задачи:";
         foreach ($recent as $r) {
-            $ic = ($r['status'] ?? '') === 'done' ? '✅' : (($r['status'] ?? '') === 'error' ? '❌' : '⏳');
+            $ic = ($r['status'] ?? '') === 'done' ? '✔' : (($r['status'] ?? '') === 'error' ? '✖' : '⏳');
             $dt = date('d.m H:i', (int)($r['created_at'] ?? time()));
-            $kindLbl = (($r['kind'] ?? 'deploy') === 'grant_admin') ? '👑 админка' : '🚀 заливка';
-            $lines[] = "{$ic} [{$dt}] {$kindLbl} — {$r['domain']}";
+            $kindLbl = (($r['kind'] ?? 'deploy') === 'grant_admin') ? '👑 Админка' : '🚀 Заливка';
+            $lines[] = "  {$ic} [{$dt}] {$kindLbl} — {$r['domain']}";
         }
     }
 
@@ -1394,7 +1466,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['zip_source'] = '';
                 $st['zip_value']  = '';
             });
-            sendMessage($peerId, "✅ Сброшено на встроенный архив `" . BUNDLED_FORUM_LABEL . "`.", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ Возвращён встроенный архив " . BUNDLED_FORUM_LABEL, getMainMenuKeyboard());
             return;
         }
         $doc = null;
@@ -1407,7 +1479,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
         if ($doc) {
             $dest = DEPLOY_DIR . '/forum.zip';
             if (!downloadFileBinary((string)$doc['url'], $dest)) {
-                sendMessage($peerId, "⚠️ Не удалось скачать прикреплённый архив из ВК.");
+                sendMessage($peerId, "⚠ Не удалось скачать прикреплённый архив из ВК.");
                 return;
             }
             $mb = round(((int)@filesize($dest)) / 1048576, 2);
@@ -1415,7 +1487,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['zip_source'] = 'local';
                 $st['zip_value']  = 'forum.zip';
             });
-            sendMessage($peerId, "✅ Новый архив сохранён (`forum.zip`, {$mb} МБ).", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ Архив forum.zip сохранён ({$mb} МБ).", getMainMenuKeyboard());
             return;
         }
         if (preg_match('#^https?://#i', $val)) {
@@ -1424,10 +1496,10 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['zip_value']  = $val;
             });
             @unlink('/tmp/lumina_forum.zip');
-            sendMessage($peerId, "✅ Прямая ссылка на архив сохранена.", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ Ссылка на архив сохранена.", getMainMenuKeyboard());
             return;
         }
-        sendMessage($peerId, "⚠️ Прикрепите `.zip` с текстом `!заливка архив`, укажите URL или напишите `!заливка архив сброс`.");
+        sendMessage($peerId, "⚠ Прикрепите .zip с текстом !заливка архив, укажите ссылку или напишите !заливка архив сброс");
         return;
     }
 
@@ -1439,7 +1511,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['sql_source'] = '';
                 $st['sql_value']  = '';
             });
-            sendMessage($peerId, "🗑 SQL-дамп удалён.", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ SQL-дамп удалён.", getMainMenuKeyboard());
             return;
         }
         $doc = null;
@@ -1452,7 +1524,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
         if ($doc) {
             $dest = DEPLOY_DIR . '/forum.sql';
             if (!downloadFileBinary((string)$doc['url'], $dest)) {
-                sendMessage($peerId, "⚠️ Не удалось скачать прикреплённый `.sql` файл.");
+                sendMessage($peerId, "⚠ Не удалось скачать прикреплённый .sql файл.");
                 return;
             }
             $kb = round(((int)@filesize($dest)) / 1024, 1);
@@ -1460,7 +1532,7 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['sql_source'] = 'local';
                 $st['sql_value']  = 'forum.sql';
             });
-            sendMessage($peerId, "✅ SQL-дамп сохранён (`forum.sql`, {$kb} КБ).", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ SQL-дамп сохранён ({$kb} КБ).", getMainMenuKeyboard());
             return;
         }
         if (preg_match('#^https?://#i', $val)) {
@@ -1469,10 +1541,10 @@ function handleDeployExtraCommand(string $sub, string $val, int $peerId, array $
                 $st['sql_value']  = $val;
             });
             @unlink('/tmp/lumina_forum.sql');
-            sendMessage($peerId, "✅ Ссылка на SQL-дамп сохранена.", getMainMenuKeyboard());
+            sendMessage($peerId, "✔ Ссылка на SQL-дамп сохранена.", getMainMenuKeyboard());
             return;
         }
-        sendMessage($peerId, "⚠️ Прикрепите `.sql` с текстом `!заливка дамп`, укажите URL или напишите `!заливка дамп сброс`.");
+        sendMessage($peerId, "⚠ Прикрепите .sql с текстом !заливка дамп, укажите ссылку или напишите !заливка дамп сброс");
         return;
     }
 
