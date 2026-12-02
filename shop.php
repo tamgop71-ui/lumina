@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
-require_once __DIR__ . '/deploy.php';
 
 function shopFilePath(): string {
     return DATA_DIR . '/shop.json';
@@ -10,7 +9,7 @@ function shopFilePath(): string {
 
 function getDefaultShopState(): array {
     return [
-        'next_product_id'   => 3,
+        'next_product_id'   => 2,
         'products'          => [
             '1' => [
                 'id'             => 1,
@@ -22,21 +21,6 @@ function getDefaultShopState(): array {
                 'file_name'      => '',
                 'active'         => true,
             ],
-            '2' => [
-                'id'             => 2,
-                'name'           => 'Форум под ключ (автозаливка)',
-                'price'          => 100,
-                'description'    => 'После оплаты бот сам запросит данные FTP и установит готовый форум на ваш хостинг за 30 секунд.',
-                'delivery_type'  => 'autodeploy',
-                'delivery_value' => 'autodeploy',
-                'file_name'      => '',
-                'active'         => true,
-            ],
-        ],
-        'sbp'               => [
-            'phone'     => '',
-            'bank'      => '',
-            'recipient' => '',
         ],
         'orders'            => [],
         'sales_total_count' => 0,
@@ -95,26 +79,6 @@ function formatPriceRub(float|int $price): string {
     return number_format($f, 2, '.', ' ') . ' ₽';
 }
 
-
-function getSbpConfig(?array $shop = null): array {
-    $shop = $shop ?? loadShop();
-    $saved = is_array($shop['sbp'] ?? null) ? $shop['sbp'] : [];
-    $phone = trim((string)($saved['phone'] ?? ''));
-    $bank  = trim((string)($saved['bank'] ?? ''));
-    $recip = trim((string)($saved['recipient'] ?? ''));
-
-    if ($phone === '') $phone = SBP_PHONE;
-    if ($bank === '')  $bank  = SBP_BANK;
-    if ($recip === '') $recip = SBP_RECIPIENT;
-
-    return [
-        'enabled'   => ($phone !== '' && $bank !== ''),
-        'phone'     => $phone,
-        'bank'      => $bank,
-        'recipient' => $recip,
-    ];
-}
-
 function buildYooMoneyUrl(float $sum, string $label, string $paymentType = 'AC'): string {
     return 'https://yoomoney.ru/quickpay/confirm?' . http_build_query([
         'receiver'     => YOOMONEY_WALLET,
@@ -130,7 +94,6 @@ function getDeliveryBadge(array $p): string {
         'local_file' => '📦 Файл: ' . ($p['file_name'] ?: 'plugin.zip'),
         'vk_doc'     => '📦 Документ ВК',
         'url'        => '🔗 Ссылка на скачивание',
-        'autodeploy' => '🚀 Автозаливка форума на хостинг',
         default      => '📝 Текстовая выдача',
     };
 }
@@ -179,13 +142,12 @@ function showShopCatalog(int $peerId): void {
  * Создание заказа и отправка ссылки на оплату (строго в ЛС покупателю, чтобы гарантировать доставку!)
  */
 function startProductCheckout(int $peerId, int $fromId, int $productId): void {
-    $shop = loadShop();
-    $hasYooMoney = (YOOMONEY_WALLET !== '' && YOOMONEY_SECRET !== '');
-    $sbp = getSbpConfig($shop);
-    if (!$hasYooMoney && !$sbp['enabled']) {
-        sendMessage($peerId, "⚠️ Способы оплаты временно не настроены (администратор должен указать СБП через !сбп или переменные ЮMoney).");
+    if (YOOMONEY_WALLET === '' || YOOMONEY_SECRET === '') {
+        sendMessage($peerId, "⚠️ Оплата через ЮMoney временно не настроена (администратор должен указать YOOMONEY_WALLET и YOOMONEY_SECRET).");
         return;
     }
+
+    $shop = loadShop();
     $prod = $shop['products'][(string)$productId] ?? null;
     if (!$prod || empty($prod['active'])) {
         sendMessage($peerId, "⚠️ Плагин #{$productId} не найден или снят с продажи. Откройте каталог: !магазин");
@@ -218,30 +180,22 @@ function startProductCheckout(int $peerId, int $fromId, int $productId): void {
         ];
     });
 
-    $priceStr = formatPriceRub($price);
-    $kbRows = [];
+    $urlCard   = buildYooMoneyUrl($price, $label, 'AC');
+    $urlWallet = buildYooMoneyUrl($price, $label, 'PC');
+    $priceStr  = formatPriceRub($price);
 
-    if ($sbp['enabled']) {
-        $kbRows[] = [
-            ['label' => "⚡ Оплатить по СБП ({$priceStr})", 'payload' => ['cmd' => "!сбп_оплата {$label}"], 'color' => 'positive'],
-        ];
-    }
-    if ($hasYooMoney) {
-        $urlCard   = buildYooMoneyUrl($price, $label, 'AC');
-        $urlWallet = buildYooMoneyUrl($price, $label, 'PC');
-        $kbRows[] = [
-            ['type' => 'open_link', 'link' => $urlCard, 'label' => "💳 Картой онлайн ({$priceStr})"],
-        ];
-        $kbRows[] = [
-            ['type' => 'open_link', 'link' => $urlWallet, 'label' => "🟣 ЮMoney ({$priceStr})"],
-        ];
-    }
-    $kbRows[] = [
-        ['label' => '🔄 Проверить оплату', 'payload' => ['cmd' => "!заказ {$label}"], 'color' => 'secondary'],
-        ['label' => '⬅️ Каталог', 'payload' => ['cmd' => '!магазин'], 'color' => 'secondary'],
-    ];
-
-    $kb = makeInlineKeyboard($kbRows);
+    $kb = makeInlineKeyboard([
+        [
+            ['type' => 'open_link', 'link' => $urlCard, 'label' => "💳 Оплатить картой ({$priceStr})"],
+        ],
+        [
+            ['type' => 'open_link', 'link' => $urlWallet, 'label' => "🟣 Оплатить ЮMoney ({$priceStr})"],
+        ],
+        [
+            ['label' => '🔄 Проверить оплату', 'payload' => ['cmd' => "!заказ {$label}"], 'color' => 'secondary'],
+            ['label' => '⬅️ Каталог', 'payload' => ['cmd' => '!магазин'], 'color' => 'secondary'],
+        ],
+    ]);
 
     $text = "🧾 Заказ на покупку плагина\n"
           . "━━━━━━━━━━━━━━━━━━\n"
@@ -284,179 +238,16 @@ function checkOrderStatus(int $peerId, int $fromId, string $label): void {
         sendMessage($peerId, "⚠️ Заказ «{$label}» не найден.");
         return;
     }
-    $st = (string)($ord['status'] ?? 'pending');
-    if ($st === 'paid') {
+    if (($ord['status'] ?? '') === 'paid') {
         sendMessage($peerId, "✅ Заказ {$label} («{$ord['product_name']}») уже оплачен и выдан вам в ЛС!");
-    } elseif ($st === 'sbp_checking') {
-        sendMessage($peerId, "⏳ Ваш перевод по СБП по заказу {$label} проверяется администратором.\nКак только он нажмёт подтверждение, бот сразу пришлёт готовый плагин!");
-    } elseif ($st === 'rejected') {
-        sendMessage($peerId, "❌ Заказ {$label} был отклонён (перевод не найден). Если вы оплатили — напишите в ЛС сообщества и прикрепите чек.");
     } else {
-        sendMessage($peerId, "⏳ Заказ {$label} пока ожидает оплаты.\nВыберите удобный способ оплаты кнопкой выше.");
+        sendMessage($peerId, "⏳ Заказ {$label} пока ожидает оплаты.\nКак только платёж поступит в ЮMoney, бот сам пришлёт плагин в течение нескольких секунд.");
     }
 }
 
 /**
  * Автоматическая выдача оплаченного плагина покупателю в ЛС + уведомление владельцам
  */
-
-/**
- * Показ реквизитов СБП для конкретного заказа
- */
-function showSbpPaymentDetails(int $peerId, int $fromId, string $label): void {
-    $shop = loadShop();
-    $sbp = getSbpConfig($shop);
-    if (!$sbp['enabled']) {
-        sendMessage($peerId, "⚠️ Оплата по СБП сейчас не настроена.");
-        return;
-    }
-    $ord = $shop['orders'][$label] ?? null;
-    if (!$ord || ((int)$ord['buyer_vk_id'] !== $fromId && !isOwner($fromId))) {
-        sendMessage($peerId, "⚠️ Заказ «{$label}» не найден. Откройте каталог: !магазин");
-        return;
-    }
-    if (($ord['status'] ?? '') === 'paid') {
-        sendMessage($peerId, "✅ Этот заказ уже оплачен и выдан!");
-        return;
-    }
-
-    $priceStr = formatPriceRub((float)$ord['price']);
-    $shortCode = strtoupper(substr(md5($label), 0, 6));
-    $recipLine = $sbp['recipient'] !== '' ? "👤 Получатель: {$sbp['recipient']}\n" : "";
-
-    $text = "⚡ Оплата по СБП (без комиссии)\n"
-          . "━━━━━━━━━━━━━━━━━━\n"
-          . "📦 Товар: {$ord['product_name']}\n"
-          . "💰 Сумма перевода: {$priceStr}\n"
-          . "📱 Номер телефона: {$sbp['phone']}\n"
-          . "🏦 Банк: {$sbp['bank']}\n"
-          . $recipLine
-          . "💬 Комментарий (по желанию): {$shortCode}\n\n"
-          . "1️⃣ Переведите ровно {$priceStr} по СБП на указанный номер.\n"
-          . "2️⃣ Нажмите кнопку «✅ Я оплатил» ниже — администратор проверит перевод и бот сразу скинет готовый плагин!";
-
-    $kb = makeInlineKeyboard([
-        [
-            ['label' => '✅ Я оплатил', 'payload' => ['cmd' => "!сбп_оплатил {$label}"], 'color' => 'positive'],
-        ],
-        [
-            ['label' => '⬅️ Каталог', 'payload' => ['cmd' => '!магазин'], 'color' => 'secondary'],
-        ],
-    ]);
-
-    sendMessage($peerId, $text, $kb);
-}
-
-/**
- * Покупатель нажал «Я оплатил» — отправляем заявку владельцам с кнопками подтверждения в 1 клик
- */
-function notifyOwnersSbpPaid(int $peerId, int $fromId, string $label): void {
-    $shop = loadShop();
-    $ord = $shop['orders'][$label] ?? null;
-    if (!$ord || ((int)$ord['buyer_vk_id'] !== $fromId && !isOwner($fromId))) {
-        sendMessage($peerId, "⚠️ Заказ «{$label}» не найден.");
-        return;
-    }
-
-    $st = (string)($ord['status'] ?? 'pending');
-    if ($st === 'paid') {
-        sendMessage($peerId, "✅ Заказ {$label} уже оплачен и выдан вам!");
-        return;
-    }
-    if ($st === 'sbp_checking' && (time() - (int)($ord['sbp_notified_at'] ?? 0)) < 180) {
-        sendMessage($peerId, "⏳ Заявка по заказу {$label} уже отправлена администратору! Пожалуйста, подождите пару минут.");
-        return;
-    }
-
-    updateShop(function (array &$s) use ($label): void {
-        if (isset($s['orders'][$label])) {
-            $s['orders'][$label]['status'] = 'sbp_checking';
-            $s['orders'][$label]['sbp_notified_at'] = time();
-        }
-    });
-
-    $priceStr  = formatPriceRub((float)$ord['price']);
-    $shortCode = strtoupper(substr(md5($label), 0, 6));
-    $buyerId   = (int)$ord['buyer_vk_id'];
-
-    $adminMsg = "⚡ [СБП] Покупатель сообщил об оплате!\n"
-              . "━━━━━━━━━━━━━━━━━━\n"
-              . "👤 Покупатель: [id{$buyerId}|vk.com/id{$buyerId}]\n"
-              . "📦 Товар: {$ord['product_name']} (#{$ord['product_id']})\n"
-              . "💰 Сумма: {$priceStr}\n"
-              . "💬 Код комментария: {$shortCode}\n"
-              . "🆔 Заказ: {$label}\n\n"
-              . "Проверьте поступление {$priceStr} в банке и нажмите кнопку ниже:";
-
-    $adminKb = makeInlineKeyboard([
-        [
-            ['label' => '✅ Подтвердить и выдать', 'payload' => ['cmd' => "!подтвердить {$label}"], 'color' => 'positive'],
-        ],
-        [
-            ['label' => '❌ Отклонить', 'payload' => ['cmd' => "!отклонить {$label}"], 'color' => 'negative'],
-        ],
-    ]);
-
-    foreach (BOT_OWNER_IDS as $ownId) {
-        sendMessage($ownId, $adminMsg, $adminKb);
-    }
-
-    sendMessage(
-        $peerId,
-        "⏳ Заявка по заказу {$label} отправлена администратору!\n"
-        . "Как только поступление {$priceStr} будет подтверждено, бот автоматически пришлёт готовый плагин в этот диалог."
-    );
-}
-
-/**
- * Владелец подтверждает СБП-оплату в 1 клик — бот сразу выдаёт файл покупателю
- */
-function ownerApproveSbpOrder(int $peerId, string $label): void {
-    $shop = loadShop();
-    $ord = $shop['orders'][$label] ?? null;
-    if (!$ord) {
-        sendMessage($peerId, "⚠️ Заказ «{$label}» не найден.");
-        return;
-    }
-    if (($ord['status'] ?? '') === 'paid') {
-        sendMessage($peerId, "ℹ️ Заказ {$label} уже был подтверждён и выдан ранее.");
-        return;
-    }
-    $price = (float)$ord['price'];
-    $res = deliverPaidOrder($label, 'SBP-' . date('YmdHis'), $price, $price, false);
-    if (!empty($res['ok']) && empty($res['already_paid'])) {
-        sendMessage($peerId, "✅ Подтверждено! Готовый плагин по заказу {$label} отправлен покупателю.");
-    }
-}
-
-/**
- * Владелец отклоняет СБП-заявку
- */
-function ownerRejectSbpOrder(int $peerId, string $label): void {
-    $shop = loadShop();
-    $ord = $shop['orders'][$label] ?? null;
-    if (!$ord) {
-        sendMessage($peerId, "⚠️ Заказ «{$label}» не найден.");
-        return;
-    }
-    if (($ord['status'] ?? '') === 'paid') {
-        sendMessage($peerId, "ℹ️ Нельзя отклонить: заказ {$label} уже оплачен и выдан.");
-        return;
-    }
-    updateShop(function (array &$s) use ($label): void {
-        if (isset($s['orders'][$label])) {
-            $s['orders'][$label]['status'] = 'rejected';
-        }
-    });
-    $buyerId = (int)$ord['buyer_vk_id'];
-    sendMessage(
-        $buyerId,
-        "❌ Оплата по СБП для заказа {$label} («{$ord['product_name']}») не найдена.\n"
-        . "Если вы действительно перевели деньги, просто ответьте сюда в ЛС сообщества и прикрепите скриншот чека — поможем вручную."
-    );
-    sendMessage($peerId, "❌ Заказ {$label} отклонён, покупатель уведомлён.");
-}
-
 function deliverPaidOrder(string $label, string $operationId, float $receivedAmount, float $paidAmount, bool $isSimulated = false): array {
     $shop = loadShop();
     $ord = $shop['orders'][$label] ?? null;
@@ -527,13 +318,6 @@ function deliverPaidOrder(string $label, string $operationId, float $receivedAmo
             ]);
             $deliveryOk = empty($res['error']);
             $deliveryErr = (string)($res['error']['error_msg'] ?? '');
-        } elseif ($dType === 'autodeploy') {
-            $res = sendMessage($buyerId, $header . "🚀 Запускаю пошаговый мастер автоматической установки форума на ваш хостинг...");
-            $deliveryOk = empty($res['error']);
-            $deliveryErr = (string)($res['error']['error_msg'] ?? '');
-            if ($deliveryOk) {
-                startDeploySession($buyerId, $label, (string)$ord['product_name']);
-            }
         } elseif ($dType === 'url' && $dVal !== '') {
             $res = sendMessage($buyerId, $header . "🔗 Ссылка на скачивание плагина:\n{$dVal}\n\nСпасибо за покупку в LUMINA!");
             $deliveryOk = empty($res['error']);
@@ -671,62 +455,6 @@ function handleYooMoneyWebhook(): void {
  */
 function handleShopAdminCommand(string $cmd, string $args, int $peerId, int $fromId, array $msg): bool {
     switch ($cmd) {
-        case 'сбп':
-        case 'sbp':
-            if ($args === '') {
-                $sbp = getSbpConfig();
-                $st = $sbp['enabled'] ? '🟢 ВКЛЮЧЁН' : '🔴 НЕ НАСТРОЕН';
-                sendMessage(
-                    $peerId,
-                    "⚡ Настройки СБП: {$st}\n"
-                    . "━━━━━━━━━━━━━━━━━━\n"
-                    . "📱 Телефон: " . ($sbp['phone'] !== '' ? $sbp['phone'] : '—') . "\n"
-                    . "🏦 Банк: " . ($sbp['bank'] !== '' ? $sbp['bank'] : '—') . "\n"
-                    . "👤 Получатель: " . ($sbp['recipient'] !== '' ? $sbp['recipient'] : '—') . "\n\n"
-                    . "Задать / изменить:\n!сбп +79991234567 | Т-Банк | Иван И.\n"
-                    . "Отключить: !сбп выкл"
-                );
-                return true;
-            }
-            if (in_array(mb_strtolower($args), ['выкл', 'off', 'сброс', 'удалить'], true)) {
-                updateShop(function (array &$s): void {
-                    $s['sbp'] = ['phone' => '', 'bank' => '', 'recipient' => ''];
-                });
-                sendMessage($peerId, "🔴 Сохранённые реквизиты СБП очищены (если заданы переменные SBP_PHONE/SBP_BANK на BotHost, будут использоваться они).");
-                return true;
-            }
-            $parts = array_map('trim', explode('|', $args, 3));
-            $phone = $parts[0] ?? '';
-            $bank  = $parts[1] ?? '';
-            $recip = $parts[2] ?? '';
-            if ($phone === '' || $bank === '') {
-                sendMessage($peerId, "⚠️ Формат: !сбп +79991234567 | Название банка | Получатель (необязательно)\nПример: !сбп +79991234567 | Сбербанк | Андрей Н.");
-                return true;
-            }
-            updateShop(function (array &$s) use ($phone, $bank, $recip): void {
-                $s['sbp'] = ['phone' => $phone, 'bank' => $bank, 'recipient' => $recip];
-            });
-            sendMessage($peerId, "✅ Реквизиты СБП сохранены!\n📱 {$phone} | 🏦 {$bank}" . ($recip !== '' ? " | 👤 {$recip}" : "") . "\nКнопка «⚡ Оплатить по СБП» уже активна в магазине.");
-            return true;
-
-        case 'подтвердить':
-        case 'approve':
-            if ($args === '') {
-                sendMessage($peerId, "⚠️ Укажите номер заказа: !подтвердить [label]");
-                return true;
-            }
-            ownerApproveSbpOrder($peerId, trim($args));
-            return true;
-
-        case 'отклонить':
-        case 'reject':
-            if ($args === '') {
-                sendMessage($peerId, "⚠️ Укажите номер заказа: !отклонить [label]");
-                return true;
-            }
-            ownerRejectSbpOrder($peerId, trim($args));
-            return true;
-
         case 'товары':
         case 'products':
             $shop = loadShop();
@@ -762,7 +490,7 @@ function handleShopAdminCommand(string $cmd, string $args, int $peerId, int $fro
                 $lines[] = "Заказов пока нет.";
             } else {
                 foreach ($last as $o) {
-                    $stO = (string)($o['status'] ?? ''); $ic = $stO === 'paid' ? '✅' : ($stO === 'sbp_checking' ? '⚡' : ($stO === 'rejected' ? '❌' : '⏳'));
+                    $ic = (($o['status'] ?? '') === 'paid') ? '✅' : '⏳';
                     $dt = date('d.m H:i', (int)($o['created_at'] ?? time()));
                     $lines[] = "{$ic} [{$dt}] {$o['product_name']} — " . formatPriceRub((float)$o['price']) . " (id{$o['buyer_vk_id']})";
                 }
@@ -851,7 +579,6 @@ function handleShopAdminCommand(string $cmd, string $args, int $peerId, int $fro
                     . "• !товар файл [ID] (+ прикрепить .zip) — привязать файл плагина\n"
                     . "• !товар ссылка [ID] [URL] — привязать ссылку на скачивание\n"
                     . "• !товар текст [ID] [текст] — текстовая выдача\n"
-                    . "• !товар автозаливка [ID] — привязать к мастеру автозаливки форума\n"
                     . "• !товар название [ID] [новое] — переименовать\n"
                     . "• !товар описание [ID] [текст] — изменить описание\n"
                     . "• !товар вкл / выкл [ID] — показать/скрыть товар\n"
@@ -907,15 +634,6 @@ function handleShopAdminCommand(string $cmd, string $args, int $peerId, int $fro
                     $s['products'][(string)$pid]['delivery_value'] = $val;
                 });
                 sendMessage($peerId, "✅ К товару #{$pid} привязана ссылка на скачивание.");
-                return true;
-            }
-
-            if (in_array($sub, ['автозаливка', 'заливка', 'autodeploy', 'deploy'], true)) {
-                updateShop(function (array &$s) use ($pid): void {
-                    $s['products'][(string)$pid]['delivery_type'] = 'autodeploy';
-                    $s['products'][(string)$pid]['delivery_value'] = 'autodeploy';
-                });
-                sendMessage($peerId, "🚀 Товар #{$pid} привязан к автозаливке форума! После оплаты бот сам запустит мастер установки у покупателя в ЛС.");
                 return true;
             }
 
