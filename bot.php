@@ -16,7 +16,7 @@ if ($path === '/health' || $path === '/ping') {
 $rawInput = (string)file_get_contents('php://input');
 if ($rawInput === '') {
     http_response_code(200);
-    exit('LUMINA Auto-Deploy Bot is running.');
+    exit('LUMINA Auto-Deploy PRO Bot is running.');
 }
 
 $data = json_decode($rawInput, true);
@@ -43,6 +43,7 @@ $peerId = (int)($msg['peer_id'] ?? 0);
 $fromId = (int)($msg['from_id'] ?? 0);
 $text   = trim((string)($msg['text'] ?? ''));
 
+// Доступ строго только для владельца
 if ($peerId <= 0 || $fromId <= 0 || !isOwner($fromId)) {
     exit('ok');
 }
@@ -60,22 +61,29 @@ $cleanText = (string)preg_replace('/^(?:\[club\d+\|[^\]]+\]|@club\d+)\s*,?\s*/iu
 
 if ($peerId < 2000000000 && $cleanText !== '' && hasActiveDeploySession($fromId)) {
     $isDeployCtrl = in_array(mb_strtolower($cleanText), ['!заливка_отмена', '!заливка_без_бд', '!пропустить_админку'], true);
-    $isEscapeCmd  = !$isButtonCmd && !$isDeployCtrl && preg_match('/^[!\/\.](статус|помощь|меню|заливка|админка)/iu', $cleanText);
+    $isEscapeCmd  = !$isButtonCmd && !$isDeployCtrl && preg_match('/^[!\/\.](статус|помощь|меню|заливка|админка|бд|повтор)/iu', $cleanText);
     if (!$isEscapeCmd && handleDeploySessionInput($fromId, $cleanText)) {
         exit('ok');
     }
 }
 
-if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админка|admin|статус|status|помощь|help|меню|начать|start|привет|заливка|deploy)(?:\s+(.*))?$/isu', $cleanText, $m)) {
+if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|повтор|тест|админка|admin|бд|db|статус|status|помощь|help|меню|начать|start|привет|заливка|deploy)(?:\s+(.*))?$/isu', $cleanText, $m)) {
     $cmd  = mb_strtolower($m[1]);
     $args = trim((string)($m[2] ?? ''));
 
     switch ($cmd) {
         case 'залить':
         case 'тест':
-            startDeploySession($fromId);
+            startDeploySession($fromId, false);
             if ($peerId > 2000000000) {
                 sendMessage($peerId, "📩 Мастер заливки открыт у вас в ЛС.");
+            }
+            exit('ok');
+
+        case 'повтор':
+            startDeploySession($fromId, true);
+            if ($peerId > 2000000000) {
+                sendMessage($peerId, "📩 Быстрый повтор открыт у вас в ЛС.");
             }
             exit('ok');
 
@@ -83,13 +91,21 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
         case 'admin':
             startAdminGrantSession($fromId, cleanDomainInput($args));
             if ($peerId > 2000000000) {
-                sendMessage($peerId, "📩 Мастер выдачи полного доступа в админку открыт у вас в ЛС.");
+                sendMessage($peerId, "📩 Мастер выдачи админки открыт у вас в ЛС.");
+            }
+            exit('ok');
+
+        case 'бд':
+        case 'db':
+            startDbTestSession($fromId);
+            if ($peerId > 2000000000) {
+                sendMessage($peerId, "📩 Проверка БД открыта у вас в ЛС.");
             }
             exit('ok');
 
         case 'статус':
         case 'status':
-            sendDeployStatus($peerId);
+            sendDeployStatus($peerId, $fromId);
             exit('ok');
 
         case 'заливка':
@@ -98,12 +114,12 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
             $sub = mb_strtolower((string)($p[0] ?? ''));
             $val = trim((string)($p[1] ?? ''));
             if (in_array($sub, ['тест', 'test', 'старт', 'start'], true)) {
-                startDeploySession($fromId);
+                startDeploySession($fromId, false);
                 if ($peerId > 2000000000) {
                     sendMessage($peerId, "📩 Мастер заливки открыт у вас в ЛС.");
                 }
             } else {
-                handleDeployExtraCommand($sub, $val, $peerId, $msg);
+                handleDeployExtraCommand($sub, $val, $peerId, $fromId, $msg);
             }
             exit('ok');
 
@@ -111,26 +127,29 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
         case 'help':
             sendMessage(
                 $peerId,
-                "✦ ── LUMINA • КОМАНДЫ БОТА ── ✦\n\n"
-                . "🚀 !залить — залить XenForo 2.2.0 (в www/домен, без public)\n"
+                "✦ ── LUMINA • КОМАНДЫ СБОРЩИКА ── ✦\n\n"
+                . "🚀 !залить — залить и распаковать XenForo 2.2.0 + БД + суперадмин\n"
+                . "⚡ !повтор — быстрый повтор на последний хост (ввести только пароль)\n"
                 . "👑 !админка [домен] — выдать полный доступ в АЦ через БД\n"
-                . "📊 !статус — состояние архива, очереди и история\n"
+                . "🗄 !бд — проверить подключение к MySQL за 2 секунды\n"
+                . "📊 !статус — архив, драйвер БД, очередь и история\n"
                 . "📦 !заливка архив [URL / .zip / сброс]\n"
-                . "🗄 !заливка дамп [URL / .sql / сброс]\n"
-                . "❌ !заливка_отмена — отменить текущий шаг",
-                getMainMenuKeyboard()
+                . "💾 !заливка дамп [URL / .sql / сброс]\n"
+                . "✖ !заливка_отмена — отменить текущий шаг",
+                getMainMenuKeyboard($fromId)
             );
             exit('ok');
 
         default:
             sendMessage(
                 $peerId,
-                "✦ ── LUMINA • АВТОУСТАНОВКА XF 2.2.0 ── ✦\n\n"
+                "✦ ── LUMINA • АВТОСБОРЩИК XF 2.2.0 PRO ── ✦\n\n"
                 . "🔒 Режим теста: доступ только у вас (ID {$fromId})\n"
-                . "📂 Заливка в www/домен (без public) + настройка БД и суперадмина\n\n"
+                . "📂 Авто-поиск живого корня /www/домен (без public)\n"
+                . "⚡ Авто-распаковка, чистка заглушек, .htaccess, БД и суперадмин\n\n"
                 . "━━━━━━━━━━━━━━━━━━━━━━\n"
                 . "Выберите действие кнопкой ниже:",
-                getMainMenuKeyboard()
+                getMainMenuKeyboard($fromId)
             );
             exit('ok');
     }
@@ -139,8 +158,8 @@ if ($cleanText !== '' && preg_match('/^[!\/\.]?(залить|тест|админ
 if ($peerId < 2000000000) {
     sendMessage(
         $peerId,
-        "Нажмите «🚀 Залить XenForo 2.2.0» или «👑 Выдать админку (БД)».",
-        getMainMenuKeyboard()
+        "Выберите действие кнопкой ниже или напишите !помощь",
+        getMainMenuKeyboard($fromId)
     );
 }
 

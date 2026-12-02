@@ -1,6 +1,6 @@
 FROM php:8.2-cli
 
-RUN docker-php-ext-install -j$(nproc) opcache
+RUN docker-php-ext-install -j$(nproc) opcache pdo_mysql mysqli
 
 RUN { \
     echo 'opcache.enable=1'; \

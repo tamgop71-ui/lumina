@@ -8,6 +8,7 @@ define('VK_GROUP_TOKEN', trim((string)(getenv('VK_GROUP_TOKEN') ?: '')));
 define('VK_CONFIRMATION_TOKEN', trim((string)(getenv('VK_CONFIRMATION_TOKEN') ?: '')));
 define('VK_SECRET_KEY', trim((string)(getenv('VK_SECRET_KEY') ?: '')));
 
+// Доступ строго только для владельца (по умолчанию 831772755)
 $envOwners = trim((string)(getenv('OWNER_VK_ID') ?: '831772755'));
 $ownerIds = array_values(array_unique(array_filter(
     array_map('intval', preg_split('/[\s,;]+/', $envOwners)),
@@ -73,18 +74,6 @@ function makeInlineKeyboard(array $rows): string {
         }
     }
     return json_encode(['inline' => true, 'buttons' => $vkRows], JSON_UNESCAPED_UNICODE);
-}
-
-function getMainMenuKeyboard(): string {
-    return makeInlineKeyboard([
-        [
-            ['label' => '🚀 Залить XenForo 2.2.0', 'payload' => ['cmd' => '!залить'], 'color' => 'positive'],
-        ],
-        [
-            ['label' => '👑 Выдать админку (БД)', 'payload' => ['cmd' => '!админка'], 'color' => 'primary'],
-            ['label' => '📊 Статус', 'payload' => ['cmd' => '!статус'], 'color' => 'secondary'],
-        ],
-    ]);
 }
 
 function vkApi(string $method, array $params = []): array {

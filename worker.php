@@ -7,7 +7,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/deploy.php';
 
-file_put_contents('php://stderr', "[LUMINA DEPLOY WORKER] Started (owner-only test mode, bundled=" . (is_file(BUNDLED_FORUM_ZIP) ? 'OK' : 'MISSING') . ")." . PHP_EOL);
+$pdoOk = extension_loaded('pdo_mysql') ? 'OK' : 'MISSING';
+$zipOk = is_file(BUNDLED_FORUM_ZIP) ? 'OK' : 'MISSING';
+file_put_contents('php://stderr', "[LUMINA PRO WORKER] Started (owner-only, bundled={$zipOk}, pdo_mysql={$pdoOk})." . PHP_EOL);
 
 while (true) {
     @file_put_contents('/tmp/worker_hb.txt', (string)time());
